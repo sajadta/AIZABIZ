@@ -8,6 +8,15 @@ import { refreshCentralUpstoxQuotes, fetchRealNseQuotesFallback } from "./servic
 export const wss = new WebSocketServer({ noServer: true });
 
 export function registerRealtimeRoutes(app: express.Application) {
+app.get("/api/ws", (req, res) => {
+  res.json({
+    status: "ok",
+    type: "WEBSOCKET_ENDPOINT",
+    message: "WebSocket live quote stream endpoint. Connect using ws:// or wss://, or use the SSE stream at /api/stream/quotes.",
+    activeClients: wss.clients.size,
+  });
+});
+
 app.get("/api/stream/quotes", (req, res) => {
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache");
