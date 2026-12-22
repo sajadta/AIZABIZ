@@ -153,19 +153,24 @@ export const AlphaMatrix: React.FC<AlphaMatrixProps> = ({
           },
           { name: 'BANKEX', key: 'BSE_INDEX|BANKEX', exch: 'BSE', lot: 30, exp: 'Mon' },
         ].map((item, idx) => {
-          const matrixItem = multiIndexData.find(
-            (m) => m.key === item.key || m.symbol.toUpperCase().includes(item.name.split(' ')[0]),
-          );
-          const matchingSig = signals.find(
-            (s) =>
-              s.underlyingInstrumentKey === item.key ||
-              s.symbol.toUpperCase().includes(item.name.split(' ')[0]),
-          );
-          const matchingQuote = quotes.find(
-            (q) =>
-              q.symbol.toUpperCase().includes(item.name.split(' ')[0]) ||
-              q.instrumentKey === item.key,
-          );
+          const exactName = item.name.toUpperCase();
+          const matrixItem =
+            multiIndexData.find((m) => m.key === item.key) ||
+            multiIndexData.find((m) => m.symbol.toUpperCase() === exactName);
+          const matchingSig =
+            signals.find((s) => s.underlyingInstrumentKey === item.key) ||
+            signals.find((s) => {
+              const sUp = s.symbol.toUpperCase();
+              return (
+                sUp === exactName ||
+                (exactName === 'NIFTY 50'
+                  ? sUp.startsWith('NIFTY ') && !sUp.startsWith('NIFTY BANK') && !sUp.startsWith('NIFTY FIN') && !sUp.startsWith('NIFTY FUT')
+                  : sUp.startsWith(exactName))
+              );
+            });
+          const matchingQuote =
+            quotes.find((q) => q.instrumentKey === item.key) ||
+            quotes.find((q) => q.symbol.toUpperCase() === exactName);
           return (
             <AlphaIndexCard
               key={item.name}

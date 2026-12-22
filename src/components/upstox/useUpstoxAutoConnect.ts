@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { Language, UpstoxApiConfig } from '../../types';
+import { apiFetch } from '../../utils/terminalAuth';
+import { getTodayIstDateString } from '../../utils/istTime';
 
 interface UseUpstoxAutoConnectParams {
   isOpen: boolean;
@@ -34,24 +36,17 @@ export function useUpstoxAutoConnect({
     if (!isOpen || config.isConnected) return;
     const pollTimer = setInterval(async () => {
       try {
-        let localTok = '';
-        try {
-          localTok = localStorage.getItem('upstox_daily_token') || '';
-        } catch {
-          /* ignored */
-        }
         const reqHeaders: Record<string, string> = {};
-        if (localTok) reqHeaders['Authorization'] = `Bearer ${localTok}`;
+        if (config.accessToken) reqHeaders['Authorization'] = `Bearer ${config.accessToken}`;
 
-        const res = await fetch('/api/market/config', { headers: reqHeaders });
+        const res = await apiFetch('/api/market/config', { headers: reqHeaders });
         if (!res.ok) return;
         const data = await res.json();
         if (data.isConnected && data.accessToken) {
           setAccessToken(data.accessToken);
           setLiveHoldingsCount(typeof data.holdingsCount === 'number' ? data.holdingsCount : null);
           try {
-            localStorage.setItem('upstox_daily_token', data.accessToken);
-            localStorage.setItem('upstox_token_date', new Date().toLocaleDateString('en-IN'));
+            localStorage.setItem('upstox_token_date', getTodayIstDateString());
           } catch {
             /* ignored */
           }
@@ -88,7 +83,15 @@ export function useUpstoxAutoConnect({
       }
     }, 2000);
     return () => clearInterval(pollTimer);
-  }, [isOpen, config.isConnected, language, setAccessToken, setLiveHoldingsCount, setStatusMsg]);
+  }, [
+    isOpen,
+    config.isConnected,
+    config.accessToken,
+    language,
+    setAccessToken,
+    setLiveHoldingsCount,
+    setStatusMsg,
+  ]);
 
   // Listen for automatic OAuth callback postMessage
   useEffect(() => {
@@ -97,8 +100,7 @@ export function useUpstoxAutoConnect({
         const token = event.data.accessToken;
         setAccessToken(token);
         try {
-          localStorage.setItem('upstox_daily_token', token);
-          localStorage.setItem('upstox_token_date', new Date().toLocaleDateString('en-IN'));
+          localStorage.setItem('upstox_token_date', getTodayIstDateString());
         } catch {
           /* ignored */
         }

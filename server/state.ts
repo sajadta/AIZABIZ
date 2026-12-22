@@ -10,7 +10,8 @@ export const botConfig = {
   mode: "PAPER_TRADING",
   userExplicitlySelectedMode: false,
   selectedStrategy: "PROFIT_MAX_100_PERCENT_MATRIX",
-  minConfidence: 85,
+  minConfidence: 0,
+  paperBalanceResetAt: 0,
   maxCapitalPerTrade: 0,
   riskPerTradePercent: 1.5,
   stopLossPercent: 12.0,
@@ -50,19 +51,19 @@ export const botConfig = {
 };
 
 export const upstoxConfig = {
-  apiKey: process.env.UPSTOX_API_KEY || "3ab5711d-8891-480b-b0c1-29662852de49",
-  apiSecret: process.env.UPSTOX_API_SECRET || "jl5s7qy9r0",
+  apiKey: process.env.UPSTOX_API_KEY || "",
+  apiSecret: process.env.UPSTOX_API_SECRET || "",
   redirectUri: process.env.UPSTOX_REDIRECT_URI || "",
   accessToken: process.env.UPSTOX_ACCESS_TOKEN || "",
-  userName: process.env.UPSTOX_USER_NAME || "SAJAD THAZHEPEEDIKAYILA ABDULRAHIMAN",
-  userEmail: process.env.UPSTOX_USER_EMAIL || "sajadthazhepeedikayila@gmail.com",
-  userClientCode: process.env.UPSTOX_CLIENT_CODE || process.env.UPSTOX_ID || "5VCABX",
-  mobile: process.env.UPSTOX_MOBILE || "9847989434",
-  pin: process.env.UPSTOX_PIN || "984798",
-  totpSecret: process.env.UPSTOX_TOTP_SECRET || process.env.TOTP_SECRET_KEY || "OQMKK5L53ZDRSNKVRNBTYOIB5ZVLEXW3",
+  userName: process.env.UPSTOX_USER_NAME || "",
+  userEmail: process.env.UPSTOX_USER_EMAIL || "",
+  userClientCode: process.env.UPSTOX_CLIENT_CODE || process.env.UPSTOX_ID || "",
+  mobile: process.env.UPSTOX_MOBILE || "",
+  pin: process.env.UPSTOX_PIN || "",
+  totpSecret: process.env.UPSTOX_TOTP_SECRET || process.env.TOTP_SECRET_KEY || "",
   tokenGeneratedAt: "",
   tokenExpiresAt: "",
-  outboundProxyUrl: process.env.UPSTOX_PROXY_URL || "socks5://upstoxuser:Sajad9847989434@34.180.11.27:1080",
+  outboundProxyUrl: process.env.UPSTOX_PROXY_URL || "",
 };
 
 export const botLogs: any[] = [];
@@ -89,10 +90,9 @@ export interface UpstoxAutoOtpSession {
 export let activeAutoOtpSession: UpstoxAutoOtpSession | null = null;
 export const customHoldingBuyPrices: Record<string, number> = {};
 
-export const FIXED_PRIMARY_IP = "34.180.11.27";
-export const FIXED_SECONDARY_IP = "34.34.254.178";
-const PUBLIC_WEBHOOK_RELAY_TOPIC = "upstox_live_sajad_5vcabx_3ab5711d";
-export const PUBLIC_WEBHOOK_RELAY_URL = `https://ntfy.sh/${PUBLIC_WEBHOOK_RELAY_TOPIC}`;
+export const FIXED_PRIMARY_IP = process.env.FIXED_PRIMARY_IP || "";
+export const FIXED_SECONDARY_IP = process.env.FIXED_SECONDARY_IP || "";
+export const PUBLIC_WEBHOOK_RELAY_URL = process.env.PRIVATE_TOKEN_RELAY_URL || "";
 
 export let engineHeartbeatTicks = 0;
 export let lastEngineTickAt = new Date().toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata" });
@@ -114,7 +114,7 @@ export let cachedUpstoxLiveMargin: { timestamp: number; margin: number; utilized
 
 export const YAHOO_NSE_MAP: { instrumentKey: string; symbol: string; yahooTicker: string }[] = [];
 export const invalidTokens = new Set<string>();
-export let subscribedKeys: Set<string> = new Set();
+export const subscribedKeys: Set<string> = new Set();
 export const paperBalance = 10000; // Initial paper balance
 
 export let lastWebhookDiagnostic = "";
@@ -161,7 +161,7 @@ export const getLastQuotesCache = () => lastQuotesCache;
 export const resetPaperTradingState = () => {
   paperOrders.length = 0;
   paperPositions.length = 0;
-  paperTradeHistory.length = 0;
+  botConfig.paperBalanceResetAt = Date.now();
   botLogs.length = 0;
   botSignals.length = 0;
   latestMultiIndexAlphaMatrix.length = 0;

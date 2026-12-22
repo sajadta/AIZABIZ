@@ -28,20 +28,12 @@ export interface OptionProfitabilityResult {
 export function enforceOptionsOnlyConfig(config: any): any {
   if (!config || typeof config !== 'object') return config;
   config.tradeMode = 'OPTIONS_ONLY';
-  config.minConfidence = Math.max(85, Number(config.minConfidence || 85));
+  config.minConfidence = Math.max(0, Math.min(95, Number(config.minConfidence ?? 0)));
   config.minOptionProfitAmount = Math.max(350, Number(config.minOptionProfitAmount || 350));
   config.optionStrikeSelector = true;
   return config;
 }
 
-/**
- * Pure evaluation function enforcing genuine net profitability:
- * 1. Delta >= 0.42 (strictly avoids decay-prone OTM junk with 0.04-0.08 delta).
- * 2. Option LTP >= ₹25 (avoids penny options where brokerage wipes out gains).
- * 3. Positive / flat momentum on 1m candle (liveOptLtp >= candleOpen, removing loose -2% dip fallback).
- * 4. Expected Net Profit >= max(₹350, 3.5 × estimatedBrokerage & taxes).
- * 5. Capital Affordability: 1 Lot premium + charges must be <= available balance.
- */
 /**
  * Pure evaluation function enforcing genuine net profitability:
  * 1. Delta >= 0.42 (strictly avoids decay-prone OTM junk with 0.04-0.08 delta).

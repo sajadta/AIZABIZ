@@ -8,11 +8,11 @@ import {
   validatePaperOrderInput,
 } from '../lib/optionTradeRules';
 
-test('enforceOptionsOnlyConfig locks tradeMode to OPTIONS_ONLY with high conviction settings', () => {
-  const cfg: any = { tradeMode: 'STOCKS_ONLY', minConfidence: 50, minOptionProfitAmount: 10 };
+test('enforceOptionsOnlyConfig locks tradeMode to OPTIONS_ONLY while permitting Full Parameter Gate', () => {
+  const cfg: any = { tradeMode: 'STOCKS_ONLY', minConfidence: 0, minOptionProfitAmount: 10 };
   enforceOptionsOnlyConfig(cfg);
   assert.equal(cfg.tradeMode, 'OPTIONS_ONLY');
-  assert.ok(cfg.minConfidence >= 78);
+  assert.equal(cfg.minConfidence, 0);
   assert.ok(cfg.minOptionProfitAmount >= 250);
   assert.equal(cfg.optionStrikeSelector, true);
 });

@@ -23,10 +23,11 @@ export function isUpstoxAuthFailureError(resStatus: number, data: any): boolean 
 
 export async function publishTokenToCloudRelay(tokenToSave: string) {
   const clean = (tokenToSave || "").trim();
-  if (!clean || clean.length < 30 || clean === lastPublishedRelayToken) return;
+  const relayUrl = String(PUBLIC_WEBHOOK_RELAY_URL || "").trim();
+  if (!relayUrl || !clean || clean.length < 30 || clean === lastPublishedRelayToken) return;
   lastPublishedRelayToken = clean;
   try {
-    await fetch(PUBLIC_WEBHOOK_RELAY_URL, {
+    await fetch(relayUrl, {
       method: "POST",
       headers: {
         "Content-Type": "text/plain",

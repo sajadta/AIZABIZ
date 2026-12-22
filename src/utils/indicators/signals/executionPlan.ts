@@ -122,7 +122,7 @@ export function resolveFallbackLot({
       ? optionMetrics.lotSize
       : defaultLotForFallback;
   const fallbackCharges = optSymbol
-    ? calculateTradeCharges(optEntry, fallbackLotSz, true, optT1)
+    ? calculateTradeCharges(optEntry, fallbackLotSz, true, optT1, optSymbol || indexPrefix)
     : undefined;
   return { fallbackLotSz, fallbackCharges };
 }

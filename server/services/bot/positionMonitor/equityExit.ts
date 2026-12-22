@@ -10,8 +10,11 @@ import {
 } from '../../../state';
 import { calculateTradeCharges } from '../../../../src/utils/indicators';
 import { placeUpstoxOrderIpv4 } from '../../upstoxTransport';
+import { sendTelegramNotification } from '../../notifications';
 import { savePostgresDb } from '../../persistence';
+import { recordClosedTradeToHistory } from '../../tradeHistoryArchive';
 import { shouldMonitorEquityPosition } from '../../../lib/portfolioNormalize';
+import { formatIstTimeString } from '../../../lib/history/timeUtils';
 
 interface EquityExitContext {
   token: string;
@@ -29,46 +32,81 @@ export async function monitorEquityPosition(
   if (!shouldMonitorEquityPosition(pos, botConfig.tradeMode)) return false;
 
   const ltp = Number(pos.currentLTP || pos.buyPrice);
-  pos.highestLTP = Math.max(pos.highestLTP || pos.buyPrice, ltp);
   const isShortPos = pos.type === 'SELL' || pos.transactionType === 'SELL';
+  if (isShortPos) {
+    pos.lowestLTP = Math.min(pos.lowestLTP || pos.buyPrice, ltp);
+  } else {
+    pos.highestLTP = Math.max(pos.highestLTP || pos.buyPrice, ltp);
+  }
   const grossPnL = isShortPos
     ? (pos.buyPrice - ltp) * pos.quantity
     : (ltp - pos.buyPrice) * pos.quantity;
-  const charges = calculateTradeCharges(pos.buyPrice, pos.quantity, false, ltp);
+  const charges = calculateTradeCharges(
+    isShortPos ? ltp : pos.buyPrice,
+    pos.quantity,
+    false,
+    isShortPos ? pos.buyPrice : ltp,
+    pos.instrumentKey || pos.symbol,
+  );
   const netPnL = Number((grossPnL - charges.roundTripCharges).toFixed(2));
   pos.pnl = Number(grossPnL.toFixed(2));
   pos.netPnL = netPnL;
   pos.brokerageCharges = charges.roundTripCharges;
 
-  const peakPnlPct = Number((((pos.highestLTP - pos.buyPrice) / pos.buyPrice) * 100).toFixed(2));
+  const peakPnlPct =
+    pos.buyPrice > 0
+      ? Number(
+          (
+            ((isShortPos ? pos.buyPrice - (pos.lowestLTP || ltp) : (pos.highestLTP || ltp) - pos.buyPrice) /
+              pos.buyPrice) *
+            100
+          ).toFixed(2),
+        )
+      : 0;
 
   // Dynamic Target & Stop-Loss for Stocks:
-  // Target +2.2% to +3.5%, Initial SL -1.2% to -1.5%
-  const targetPx = Number(pos.target || (pos.buyPrice * 1.025).toFixed(2));
-  const initialSlPx = Number(pos.stopLoss || (pos.buyPrice * 0.985).toFixed(2));
+  // Long: Target +2.5%, Initial SL -1.5% | Short: Target -2.5%, Initial SL +1.5%
+  const targetPx = Number(
+    pos.target || (isShortPos ? pos.buyPrice * 0.975 : pos.buyPrice * 1.025).toFixed(2),
+  );
+  const initialSlPx = Number(
+    pos.stopLoss || (isShortPos ? pos.buyPrice * 1.015 : pos.buyPrice * 0.985).toFixed(2),
+  );
 
   // Smart Trailing Stop Loss for Equity Compounding:
-  // Break-even lock: Once gain >= +0.7%, lock SL at entry + brokerage buffer (+0.20%) to guarantee zero loss!
-  // Trailing lock: Once gain >= +1.3%, trail SL at 75% of peak gain!
+  // Break-even lock: Once gain >= +0.7%, lock SL beyond entry + brokerage buffer (+0.20%)
+  // Trailing lock: Once gain >= +1.3%, trail SL locking 75% of peak gain!
   let dynamicSlPx = initialSlPx;
-  if (peakPnlPct >= 1.3) {
-    dynamicSlPx = Number((pos.buyPrice * (1 + (peakPnlPct * 0.75) / 100)).toFixed(2));
-  } else if (peakPnlPct >= 0.7) {
-    dynamicSlPx = Number((pos.buyPrice * 1.002).toFixed(2));
+  if (isShortPos) {
+    if (peakPnlPct >= 1.3) {
+      dynamicSlPx = Number((pos.buyPrice * (1 - (peakPnlPct * 0.75) / 100)).toFixed(2));
+    } else if (peakPnlPct >= 0.7) {
+      dynamicSlPx = Number((pos.buyPrice * 0.998).toFixed(2));
+    }
+    const prevSl = Number(pos.lockedStopLossPrice || initialSlPx);
+    dynamicSlPx = Number(Math.min(prevSl, dynamicSlPx).toFixed(2));
+  } else {
+    if (peakPnlPct >= 1.3) {
+      dynamicSlPx = Number((pos.buyPrice * (1 + (peakPnlPct * 0.75) / 100)).toFixed(2));
+    } else if (peakPnlPct >= 0.7) {
+      dynamicSlPx = Number((pos.buyPrice * 1.002).toFixed(2));
+    }
+    const prevSl = Number(pos.lockedStopLossPrice || initialSlPx);
+    dynamicSlPx = Number(Math.max(prevSl, dynamicSlPx).toFixed(2));
   }
-  const prevSl = Number(pos.lockedStopLossPrice || initialSlPx);
-  dynamicSlPx = Number(Math.max(prevSl, dynamicSlPx).toFixed(2));
   pos.lockedStopLossPrice = dynamicSlPx;
   pos.stopLoss = dynamicSlPx;
   pos.target = targetPx;
 
+  const hitTarget = isShortPos ? ltp <= targetPx : ltp >= targetPx;
+  const hitStop = isShortPos ? ltp >= dynamicSlPx : ltp <= dynamicSlPx;
+
   pos.liveTrajectoryRadar = {
-    nextMomentState:
-      ltp >= targetPx
-        ? 'PEAK_EXHAUSTION'
-        : ltp <= dynamicSlPx
-          ? 'REVERSING_EXIT'
-          : 'ACCELERATING_UP',
+    nextMomentState: hitTarget
+      ? 'PEAK_EXHAUSTION'
+      : hitStop
+        ? 'REVERSING_EXIT'
+        : 'ACCELERATING_UP',
     nextMomentLabel: `Micro-Capital Equity Compounding — Target ₹${targetPx} | Trailing SL ₹${dynamicSlPx}`,
     nextMomentLabelMl: `മൂലധന വർദ്ധനവ് (Equity Compounding) — ലക്ഷ്യം ₹${targetPx} | സുരക്ഷിത SL ₹${dynamicSlPx}`,
     holdOrExitVerdict:
@@ -83,8 +121,7 @@ export async function monitorEquityPosition(
     updatedAt: new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' }),
   };
 
-  const shouldExit =
-    (isEodSquareOff && !pos.isBtstHoldRecommended) || ltp >= targetPx || ltp <= dynamicSlPx;
+  const shouldExit = (isEodSquareOff && !pos.isBtstHoldRecommended) || hitTarget || hitStop;
   if (shouldExit) {
     const exitPx = ltp;
     const finalGross = Number(
@@ -94,22 +131,13 @@ export async function monitorEquityPosition(
       ).toFixed(2),
     );
     const finalNet = Number((finalGross - charges.roundTripCharges).toFixed(2));
-    setLastTradeExitTime(Date.now());
+    const exitReason = hitTarget
+      ? `[EQUITY TARGET HIT] ${pos.symbol} reached target ₹${exitPx} (Entry: ₹${pos.buyPrice}) -> Locked +₹${finalNet.toFixed(2)} Net Profit! Capital Compounded.`
+      : finalNet >= 0
+        ? `[EQUITY TRAILING SL LOCKED] ${pos.symbol} locked profit at ₹${exitPx} -> +₹${finalNet.toFixed(2)} Net Profit preserved!`
+        : `[EQUITY RISK CAP] ${pos.symbol} touched SL at ₹${exitPx} -> Loss capped safely at -₹${Math.abs(finalNet).toFixed(2)}.`;
 
-    const exitReason =
-      ltp >= targetPx
-        ? `[EQUITY TARGET HIT] ${pos.symbol} reached target ₹${exitPx} (Entry: ₹${pos.buyPrice}) -> Locked +₹${finalNet.toFixed(2)} Net Profit! Capital Compounded.`
-        : finalNet >= 0
-          ? `[EQUITY TRAILING SL LOCKED] ${pos.symbol} locked profit at ₹${exitPx} -> +₹${finalNet.toFixed(2)} Net Profit preserved!`
-          : `[EQUITY RISK CAP] ${pos.symbol} touched SL at ₹${exitPx} -> Loss capped safely at -₹${Math.abs(finalNet).toFixed(2)}.`;
-
-    botLogs.unshift({
-      id: Date.now().toString(),
-      time: new Date().toLocaleTimeString(),
-      message: exitReason,
-      type: finalNet >= 0 ? 'SUCCESS' : 'ERROR',
-    });
-    if (botLogs.length > 200) botLogs.length = 200;
+    let exitSucceeded = false;
 
     // Paper exit
     if (pos.mode === 'PAPER_TRADING' || paperPositions.some((p) => p.id === pos.id)) {
@@ -122,12 +150,53 @@ export async function monitorEquityPosition(
         closed.exitReason = exitReason;
         closed.closeTime = new Date().toISOString();
         closed.isOption = false;
-        paperTradeHistory.unshift(closed);
-        if (paperTradeHistory.length > 200) paperTradeHistory.length = 200;
+        closed.mode = 'PAPER_TRADING';
+        recordClosedTradeToHistory(paperTradeHistory, closed);
       }
+      const exitTxType = isShortPos ? 'BUY' : 'SELL';
+      paperOrders.unshift({
+        id: 'ORD' + Date.now(),
+        orderId: 'PAP_EQ_' + Date.now().toString().slice(-6),
+        positionId: closed?.id || pos.id,
+        symbol: pos.symbol,
+        instrumentKey: pos.instrumentKey,
+        transactionType: exitTxType,
+        type: exitTxType,
+        orderType: 'MARKET',
+        productType: pos.productType || 'INTRADAY',
+        quantity: pos.quantity,
+        buyPrice: pos.buyPrice,
+        sellPrice: exitPx,
+        price: exitPx,
+        executedPrice: exitPx,
+        realizedPnL: finalGross,
+        brokerageCharges: charges.roundTripCharges,
+        netRealizedPnL: finalNet,
+        status: 'COMPLETE',
+        timestamp: formatIstTimeString(),
+        time: new Date().toISOString(),
+        mode: 'PAPER_TRADING',
+        isOption: false,
+      });
+      const entryTxType = isShortPos ? 'SELL' : 'BUY';
+      const matchingEntryOrder = paperOrders.find(
+        (o) =>
+          (o.mode === 'PAPER_TRADING' || !o.mode) &&
+          (o.transactionType === entryTxType || o.type === entryTxType) &&
+          (o.positionId === (closed?.id || pos.id) || (o.symbol === pos.symbol && !o.sellPrice)),
+      );
+      if (matchingEntryOrder) {
+        matchingEntryOrder.positionId = closed?.id || pos.id;
+        matchingEntryOrder.sellPrice = exitPx;
+        matchingEntryOrder.realizedPnL = finalGross;
+        matchingEntryOrder.brokerageCharges = charges.roundTripCharges;
+        matchingEntryOrder.netRealizedPnL = finalNet;
+      }
+      if (paperOrders.length > 200) paperOrders.length = 200;
       const idxToRemove = paperPositions.findIndex((p) => p.id === pos.id);
       if (idxToRemove !== -1) paperPositions.splice(idxToRemove, 1);
       savePostgresDb().catch(() => {});
+      exitSucceeded = true;
     } else if (botConfig.mode === 'UPSTOX_LIVE' && token) {
       // Live exit order via Upstox API
       try {
@@ -167,17 +236,19 @@ export async function monitorEquityPosition(
             brokerageCharges: charges.roundTripCharges,
             netRealizedPnL: finalNet,
             status: 'COMPLETE',
-            timestamp: new Date().toLocaleTimeString('en-IN'),
+            timestamp: formatIstTimeString(),
             time: new Date().toISOString(),
             mode: 'UPSTOX_LIVE',
             isOption: false,
           });
           if (paperOrders.length > 200) paperOrders.length = 200;
 
-          paperTradeHistory.unshift({
+          recordClosedTradeToHistory(paperTradeHistory, {
             id: pos.id || 'LIVE_EQ_' + Date.now(),
             symbol: pos.symbol,
             instrumentKey: pos.instrumentKey,
+            type: pos.type || 'BUY',
+            productType: pos.productType || 'DELIVERY',
             quantity: pos.quantity,
             buyPrice: pos.buyPrice,
             sellPrice: exitPx,
@@ -187,16 +258,59 @@ export async function monitorEquityPosition(
             brokerageCharges: charges.roundTripCharges,
             netRealizedPnL: finalNet,
             pnl: finalGross,
+            exitReason,
+            openedAt: pos.openedAt || (pos.openedAtMs ? formatIstTimeString(pos.openedAtMs) : undefined),
+            openedAtMs: pos.openedAtMs,
             closeTime: new Date().toISOString(),
             mode: 'UPSTOX_LIVE',
             isOption: false,
           });
-          if (paperTradeHistory.length > 200) paperTradeHistory.length = 200;
           savePostgresDb().catch(() => {});
+          exitSucceeded = true;
+        } else {
+          const errDetail = exitRes?.errors?.[0]?.message || exitRes?.message || JSON.stringify(exitRes);
+          botLogs.unshift({
+            id: Date.now().toString(),
+            time: formatIstTimeString(),
+            message: `[UPSTOX LIVE EQUITY EXIT REJECTED] ${pos.symbol}: ${errDetail}`,
+            type: 'ERROR',
+          });
+          if (botLogs.length > 200) botLogs.length = 200;
+          sendTelegramNotification(
+            `🔴 <b>UPSTOX LIVE EQUITY EXIT FAILED</b>\n\n` +
+              `⚠️ Could not exit equity position: <code>${pos.symbol}</code>\n` +
+              `❌ Reason: ${errDetail}`,
+          ).catch(() => {});
         }
-      } catch (e) {
-        console.error('Live equity exit error:', e);
+      } catch (e: any) {
+        const errMsg = e?.message || 'Live equity exit error';
+        botLogs.unshift({
+          id: Date.now().toString(),
+          time: formatIstTimeString(),
+          message: `[UPSTOX LIVE EQUITY EXIT ERROR] ${pos.symbol}: ${errMsg}`,
+          type: 'ERROR',
+        });
+        if (botLogs.length > 200) botLogs.length = 200;
       }
+    }
+
+    if (exitSucceeded) {
+      setLastTradeExitTime(Date.now());
+      botLogs.unshift({
+        id: Date.now().toString(),
+        time: formatIstTimeString(),
+        message: exitReason,
+        type: finalNet >= 0 ? 'SUCCESS' : 'ERROR',
+      });
+      if (botLogs.length > 200) botLogs.length = 200;
+
+      sendTelegramNotification(
+        `${finalNet >= 0 ? '🎉 <b>EQUITY PROFIT EXIT</b>' : '⚠️ <b>EQUITY STOP-LOSS EXIT</b>'}\n\n` +
+          `📊 <b>Symbol:</b> <code>${pos.symbol}</code>\n` +
+          `💵 <b>Gross PnL:</b> ${finalGross >= 0 ? '+' : ''}₹${finalGross.toFixed(2)} | <b>Net PnL:</b> ${finalNet >= 0 ? '+' : ''}₹${finalNet.toFixed(2)}\n` +
+          `🛡️ <b>Exit Reason:</b> ${exitReason}\n` +
+          `⏰ <b>Time:</b> ${formatIstTimeString()} IST`,
+      ).catch(() => {});
     }
   }
   return true;

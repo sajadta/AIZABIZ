@@ -3,10 +3,13 @@ import type { BotLog, ExecutionMode, Language, Order, Position } from '../types'
 import { safeStorage } from '../utils/storage';
 import { soundEngine } from '../utils/audioAlerts';
 import type { LightingAlertBannerState } from '../utils/soundAlerts';
+import { apiFetch } from '../utils/terminalAuth';
+import { formatIstTime } from '../utils/istTime';
 
 interface UseTradingActionsParams {
   positions: Position[];
   mode: ExecutionMode;
+  accessToken?: string;
   language: Language;
   soundEnabled: boolean;
   setPositions: React.Dispatch<React.SetStateAction<Position[]>>;
@@ -19,13 +22,12 @@ interface UseTradingActionsParams {
   fetchHistory: () => void | Promise<void>;
 }
 
-const authHeaders = (withJsonBody = false): Record<string, string> => {
+const authHeaders = (withJsonBody = false, accessToken = ''): Record<string, string> => {
   const headers: Record<string, string> = withJsonBody
     ? { 'Content-Type': 'application/json' }
     : {};
-  const savedTok = safeStorage.getItem('upstox_daily_token');
-  if (savedTok && savedTok.length > 30) {
-    headers['Authorization'] = `Bearer ${savedTok}`;
+  if (accessToken && accessToken.length > 30) {
+    headers['Authorization'] = `Bearer ${accessToken}`;
   }
   return headers;
 };
@@ -36,13 +38,14 @@ const pushLog = (
   type: 'SUCCESS' | 'ERROR',
 ) =>
   setBotLogs((prev) => [
-    { id: Date.now().toString(), timestamp: new Date().toLocaleTimeString(), message, type },
+    { id: Date.now().toString(), timestamp: formatIstTime(), message, type },
     ...prev.slice(0, 199),
   ]);
 
 export const useTradingActions = ({
   positions,
   mode,
+  accessToken = '',
   language,
   soundEnabled,
   setPositions,
@@ -60,14 +63,18 @@ export const useTradingActions = ({
       const pos = positions.find((p) => p.id === id);
       if (!pos) return;
 
-      const sellPrice = pos.currentLTP;
-      const grossPnL = (sellPrice - pos.buyPrice) * pos.quantity;
+      const exitPrice = pos.currentLTP;
+      const isShort = pos.type === 'SELL';
+      const grossPnL = isShort
+        ? (pos.buyPrice - exitPrice) * pos.quantity
+        : (exitPrice - pos.buyPrice) * pos.quantity;
       const posMode = pos.mode || mode;
 
+      let serverClosedPos: Position | null = null;
       try {
-        const res = await fetch(`/api/trading/squareoff/${encodeURIComponent(pos.id)}`, {
+        const res = await apiFetch(`/api/trading/squareoff/${encodeURIComponent(pos.id)}`, {
           method: 'POST',
-          headers: authHeaders(true),
+          headers: authHeaders(true, accessToken),
           body: JSON.stringify({
             mode: posMode,
             symbol: pos.symbol,
@@ -75,11 +82,11 @@ export const useTradingActions = ({
             quantity: pos.quantity,
             productType: pos.productType,
             type: pos.type,
-            sellPrice,
+            sellPrice: exitPrice,
           }),
         });
         const data = await res.json();
-        if (posMode === 'UPSTOX_LIVE' && !data.success) {
+        if (posMode === 'UPSTOX_LIVE' && (!res.ok || !data.success)) {
           pushLog(
             setBotLogs,
             `[SQUARE-OFF ERROR] ${data.error || 'Could not square off live position on Upstox'}`,
@@ -87,16 +94,35 @@ export const useTradingActions = ({
           );
           return;
         }
+        if (data?.closedPosition) {
+          serverClosedPos = data.closedPosition as Position;
+        }
       } catch {
-        // Ignored: still close the local position below
+        if (posMode === 'UPSTOX_LIVE') {
+          pushLog(
+            setBotLogs,
+            '[SQUARE-OFF ERROR] Network failure while squaring off live Upstox position.',
+            'ERROR',
+          );
+          return;
+        }
       }
 
-      const closedPos: Position = {
-        ...pos,
-        sellPrice,
-        realizedPnL: grossPnL,
-        closeTime: new Date().toISOString(),
-      };
+      const closedPos: Position = serverClosedPos
+        ? {
+            ...pos,
+            ...serverClosedPos,
+            mode: posMode,
+            exitReason: serverClosedPos.exitReason || pos.exitReason || 'Manual Square-Off',
+          }
+        : {
+            ...pos,
+            mode: posMode,
+            sellPrice: exitPrice,
+            realizedPnL: grossPnL,
+            closeTime: new Date().toISOString(),
+            exitReason: pos.exitReason || 'Manual Square-Off',
+          };
 
       setPositions((prev) => prev.filter((p) => p.id !== id));
       setTradeHistory((prev) => [closedPos, ...prev]);
@@ -104,17 +130,23 @@ export const useTradingActions = ({
       const exitOrder: Order = {
         id: `ord_${Date.now()}`,
         orderId: `UP_${Date.now().toString().slice(-6)}`,
+        positionId: pos.id,
         symbol: pos.symbol,
         instrumentKey: pos.instrumentKey,
-        transactionType: 'SELL',
+        transactionType: isShort ? 'BUY' : 'SELL',
         orderType: 'MARKET',
         productType: pos.productType,
         quantity: pos.quantity,
-        price: sellPrice,
-        executedPrice: sellPrice,
+        price: closedPos.sellPrice ?? exitPrice,
+        executedPrice: closedPos.sellPrice ?? exitPrice,
+        buyPrice: closedPos.buyPrice ?? pos.buyPrice,
+        sellPrice: closedPos.sellPrice ?? exitPrice,
+        realizedPnL: closedPos.realizedPnL ?? grossPnL,
+        brokerageCharges: closedPos.brokerageCharges,
+        netRealizedPnL: closedPos.netRealizedPnL,
         status: 'COMPLETE',
-        timestamp: new Date().toLocaleTimeString(),
-        mode,
+        timestamp: formatIstTime(),
+        mode: posMode,
         notes: 'Manual Square-Off',
       };
       setOrders((prev) => [exitOrder, ...prev]);
@@ -136,7 +168,17 @@ export const useTradingActions = ({
         }
       }
     },
-    [positions, mode, language, soundEnabled, setPositions, setOrders, setTradeHistory, setBotLogs],
+    [
+      positions,
+      mode,
+      accessToken,
+      language,
+      soundEnabled,
+      setPositions,
+      setOrders,
+      setTradeHistory,
+      setBotLogs,
+    ],
   );
 
   const handleSquareOffAll = useCallback(() => {
@@ -150,9 +192,9 @@ export const useTradingActions = ({
   const confirmSquareOffEquityOnly = useCallback(async () => {
     setIsEquityExitConfirmOpen(false);
     try {
-      const res = await fetch('/api/trading/squareoff-equity-only', {
+      const res = await apiFetch('/api/trading/squareoff-equity-only', {
         method: 'POST',
-        headers: authHeaders(true),
+        headers: authHeaders(true, accessToken),
         body: JSON.stringify({ mode }),
       });
       const data = await res.json();
@@ -178,11 +220,19 @@ export const useTradingActions = ({
     } catch (e) {
       console.error('Failed to square off equity only:', e);
     }
-  }, [mode, language, soundEnabled, setPositions, setBotLogs, setIsEquityExitConfirmOpen]);
+  }, [
+    mode,
+    accessToken,
+    language,
+    soundEnabled,
+    setPositions,
+    setBotLogs,
+    setIsEquityExitConfirmOpen,
+  ]);
 
   const handleSyncHistoryBrokerage = useCallback(async () => {
     try {
-      const res = await fetch('/api/bot/sync-history-brokerage', { method: 'POST' });
+      const res = await apiFetch('/api/bot/sync-history-brokerage', { method: 'POST' });
       const data = await res.json();
       if (res.ok && data.success) {
         await fetchHistory();
@@ -199,7 +249,7 @@ export const useTradingActions = ({
   const confirmResetPaperAccount = useCallback(async () => {
     setIsResetConfirmOpen(false);
     try {
-      const res = await fetch('/api/paper/reset', {
+      const res = await apiFetch('/api/paper/reset', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ initialCapital: 10000 }),
@@ -208,12 +258,9 @@ export const useTradingActions = ({
 
       setOrders([]);
       setPositions([]);
-      setTradeHistory([]);
       setBotLogs([]);
       safeStorage.removeItem('aizabiz_persisted_orders_v2');
-      safeStorage.removeItem('aizabiz_persisted_trade_history_v2');
       safeStorage.removeItem('aizabiz_persisted_orders_v3');
-      safeStorage.removeItem('aizabiz_persisted_trade_history_v3');
       setLightingBanner({
         id: `reset-${Date.now()}`,
         active: true,
@@ -222,8 +269,8 @@ export const useTradingActions = ({
         titleMl: language === 'ml' ? 'പേപ്പർ അക്കൗണ്ട് റീസെറ്റ് ചെയ്തു' : 'Paper Account Reset',
         subtitleMl:
           language === 'ml'
-            ? 'ട്രേഡിംഗ് ഹിസ്റ്ററി ക്ലിയർ ചെയ്ത് ബാലൻസ് ₹10,000 ആയി സെറ്റ് ചെയ്തു.'
-            : 'Trade history cleared and balance reset to ₹10,000.',
+            ? 'പഴയ ട്രേഡ് ഹിസ്റ്ററി സുരക്ഷിതമായി നിലനിർത്തി ബാലൻസ് ₹10,000 ആയി റീസെറ്റ് ചെയ്തു.'
+            : 'Balance reset to ₹10,000 while keeping all saved trade history permanently.',
         colorTheme: 'EMERALD_HIGH',
       });
     } catch (e) {
@@ -233,7 +280,6 @@ export const useTradingActions = ({
     language,
     setOrders,
     setPositions,
-    setTradeHistory,
     setBotLogs,
     setLightingBanner,
     setIsResetConfirmOpen,

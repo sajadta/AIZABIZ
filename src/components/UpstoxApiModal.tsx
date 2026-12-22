@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { UpstoxApiConfig, Language } from '../types';
 import { useUpstoxApiModal } from './upstox/useUpstoxApiModal';
 import { UpstoxModalHeader } from './upstox/UpstoxModalHeader';
@@ -68,7 +68,21 @@ export const UpstoxApiModal: React.FC<UpstoxApiModalProps> = ({
     handleSaveRedirectUri,
     getFallbackRedirectUri,
     DEFAULT_API_KEY,
+    totpSecretInput,
+    setTotpSecretInput,
+    handleSaveTotpSecret,
+    testingAutoLogin,
+    handleTestAutoLogin,
   } = useUpstoxApiModal({ isOpen, onClose, config, onSaveConfig, language, onRefreshPortfolio });
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -134,6 +148,7 @@ export const UpstoxApiModal: React.FC<UpstoxApiModalProps> = ({
 
           {activeTab === 'API_KEYS' && (
             <UpstoxOtpConnectTab
+              config={config}
               apiKey={apiKey}
               setApiKey={setApiKey}
               apiSecret={apiSecret}
@@ -148,6 +163,11 @@ export const UpstoxApiModal: React.FC<UpstoxApiModalProps> = ({
               loading={loading}
               handleForceSendSmsOtp={handleForceSendSmsOtp}
               handleOtpOrAutoConnect={handleOtpOrAutoConnect}
+              totpSecretInput={totpSecretInput}
+              setTotpSecretInput={setTotpSecretInput}
+              handleSaveTotpSecret={handleSaveTotpSecret}
+              testingAutoLogin={testingAutoLogin}
+              handleTestAutoLogin={handleTestAutoLogin}
               onClose={onClose}
               language={language}
             />

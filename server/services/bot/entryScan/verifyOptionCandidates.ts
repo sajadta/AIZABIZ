@@ -98,6 +98,11 @@ export async function verifyOptionCandidates(
       tierCfg,
       calcEntryAffordableLots,
       momentumOk,
+      isOptionSellingMode,
+      exchangeOrSymbol: idxKey,
+      callWallStrike,
+      putWallStrike,
+      expiryDate,
     });
 
     if (passedCosting) {

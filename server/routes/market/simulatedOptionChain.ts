@@ -1,34 +1,52 @@
 // Fallback option chain used when no Upstox token is configured (paper trading / demo).
 import { getLastQuotesCache } from '../../state';
+import {
+  getNextExpiry,
+  getUnderlyingOptionInstrumentKey,
+  lotSizeCache,
+} from '../../lib/instruments';
 
 export function buildSimulatedOptionChain(symbol: string, requestedExpiry?: string) {
-  let spot = 24200;
+  let spot = 25400;
   let step = 50;
-  let lotSize = 25;
+  let lotSize = lotSizeCache.NIFTY?.lotSize || 65;
+  let exchangePrefix = 'NSE_FO';
+  let optPrefix = 'NIFTY';
   const symUpper = symbol.toUpperCase();
-  if (symUpper.includes('BANKNIFTY') || symUpper.includes('NIFTY BANK')) {
-    spot = 51500;
+  if (symUpper.includes('BANKEX')) {
+    spot = 60000;
     step = 100;
-    lotSize = 15;
+    lotSize = lotSizeCache.BANKEX?.lotSize || 30;
+    exchangePrefix = 'BSE_FO';
+    optPrefix = 'BANKEX';
   } else if (symUpper.includes('SENSEX')) {
-    spot = 79500;
+    spot = 83500;
     step = 100;
-    lotSize = 10;
-  } else if (symUpper.includes('FINNIFTY') || symUpper.includes('FIN')) {
-    spot = 23800;
-    step = 50;
-    lotSize = 25;
+    lotSize = lotSizeCache.SENSEX?.lotSize || 20;
+    exchangePrefix = 'BSE_FO';
+    optPrefix = 'SENSEX';
   } else if (symUpper.includes('MIDCPNIFTY') || symUpper.includes('MID')) {
-    spot = 12800;
+    spot = 13200;
     step = 25;
-    lotSize = 50;
-  } else if (symUpper.includes('BANKEX')) {
-    spot = 58000;
+    lotSize = lotSizeCache.MIDCPNIFTY?.lotSize || 120;
+    optPrefix = 'MIDCPNIFTY';
+  } else if (symUpper.includes('FINNIFTY') || symUpper.includes('FIN')) {
+    spot = 24800;
+    step = 50;
+    lotSize = lotSizeCache.FINNIFTY?.lotSize || 60;
+    optPrefix = 'FINNIFTY';
+  } else if (symUpper.includes('BANKNIFTY') || symUpper.includes('NIFTY BANK')) {
+    spot = 53500;
     step = 100;
-    lotSize = 15;
+    lotSize = lotSizeCache.BANKNIFTY?.lotSize || 30;
+    optPrefix = 'BANKNIFTY';
   }
-  const matchQ = getLastQuotesCache().quotes.find((q: any) =>
-    q.symbol?.toUpperCase().includes(symbol.split(' ')[0].toUpperCase()),
+
+  const underlyingKey = getUnderlyingOptionInstrumentKey(symbol);
+  const matchQ = getLastQuotesCache().quotes.find(
+    (q: any) =>
+      (q.instrumentKey && q.instrumentKey === underlyingKey) ||
+      getUnderlyingOptionInstrumentKey(q.symbol || '') === underlyingKey,
   );
   if (matchQ && matchQ.ltp > 0) {
     spot = matchQ.ltp;
@@ -79,15 +97,13 @@ export function buildSimulatedOptionChain(symbol: string, requestedExpiry?: stri
       putGamma: 0.002,
       callIV: Number((13.5 + Math.abs(dist) * 0.2).toFixed(1)),
       putIV: Number((14.1 + Math.abs(dist) * 0.2).toFixed(1)),
-      callInstrumentKey: `NSE_FO|${symbol.replace(' 50', '')}${strikePrice}CE`,
-      putInstrumentKey: `NSE_FO|${symbol.replace(' 50', '')}${strikePrice}PE`,
+      callInstrumentKey: `${exchangePrefix}|${optPrefix}${strikePrice}CE`,
+      putInstrumentKey: `${exchangePrefix}|${optPrefix}${strikePrice}PE`,
       lotSize,
     });
   }
 
-  const nextThu = new Date();
-  nextThu.setDate(nextThu.getDate() + ((4 - nextThu.getDay() + 7) % 7 || 7));
-  const expStr = nextThu.toISOString().split('T')[0];
+  const expStr = getNextExpiry(symbol);
 
   return {
     underlyingSymbol: symbol,

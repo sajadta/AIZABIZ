@@ -2,10 +2,12 @@
 // session-backup persistence and token storage.
 import type { Language } from '../../types';
 import { errorMessage } from '../../utils/errors';
+import { apiFetch } from '../../utils/terminalAuth';
+import { getTodayIstDateString } from '../../utils/istTime';
 
-export const DEFAULT_API_KEY = '3ab5711d-8891-480b-b0c1-29662852de49';
-export const DEFAULT_API_SECRET = 'jl5s7qy9r0';
-export const DEFAULT_MOBILE = '9847989434';
+export const DEFAULT_API_KEY = '';
+export const DEFAULT_API_SECRET = '';
+export const DEFAULT_MOBILE = '';
 
 export const getFallbackRedirectUri = (): string => {
   if (typeof window !== 'undefined' && window.location?.origin) {
@@ -42,7 +44,7 @@ export type OtpPoster = (
 export const createOtpPoster = (language: Language): OtpPoster => {
   return async (endpoint, payload) => {
     try {
-      const res = await fetch(endpoint, {
+      const res = await apiFetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -97,19 +99,19 @@ export const clearOtpSessionBackup = (): void => {
   }
 };
 
-/** Persists the generated token so the app can reuse it for the rest of the day. */
-export const persistAccessToken = (token: string): void => {
+/** Marks token refresh date without persisting sensitive access tokens in browser storage. */
+export const persistAccessToken = (_token: string): void => {
   try {
-    localStorage.setItem('upstox_daily_token', token);
-    localStorage.setItem('upstox_token_date', new Date().toLocaleDateString('en-IN'));
+    localStorage.removeItem('upstox_daily_token');
+    localStorage.setItem('upstox_token_date', getTodayIstDateString());
   } catch {
     /* ignored */
   }
 };
 
-export const persistSavedMobile = (mobile: string): void => {
+export const persistSavedMobile = (_mobile: string): void => {
   try {
-    localStorage.setItem('upstox_saved_mobile', mobile);
+    localStorage.removeItem('upstox_saved_mobile');
   } catch {
     /* ignored */
   }

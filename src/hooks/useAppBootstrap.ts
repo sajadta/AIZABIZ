@@ -1,8 +1,12 @@
 import { useEffect } from 'react';
 import type { BotConfig, ExecutionMode, Position, UpstoxApiConfig } from '../types';
 import { safeStorage } from '../utils/storage';
+import { mergeUniqueTradeHistory } from '../utils/tradingDataMappers';
+import { apiFetch } from '../utils/terminalAuth';
+import { getTodayIstDateString } from '../utils/istTime';
 
 interface UseAppBootstrapParams {
+  isTerminalLocked?: boolean;
   setMode: React.Dispatch<React.SetStateAction<ExecutionMode>>;
   setBotConfig: React.Dispatch<React.SetStateAction<BotConfig>>;
   setApiConfig: React.Dispatch<React.SetStateAction<UpstoxApiConfig>>;
@@ -12,35 +16,43 @@ interface UseAppBootstrapParams {
 // Loads server configuration on mount, completes the Upstox OAuth hand-off and keeps
 // the API config in sync every few seconds.
 export const useAppBootstrap = ({
+  isTerminalLocked = false,
   setMode,
   setBotConfig,
   setApiConfig,
   setTradeHistory,
 }: UseAppBootstrapParams) => {
   useEffect(() => {
+    // Scrub any legacy browser-stored secrets from previous sessions.
+    safeStorage.removeItem('upstox_daily_token');
+    safeStorage.removeItem('algo_tg_token');
+    safeStorage.removeItem('upstox_totp_secret');
+    safeStorage.removeItem('algo_upstox_secret');
+
+    if (isTerminalLocked) return;
+
     let isMounted = true;
     const initCtrl = new AbortController();
     const fetchInitData = async () => {
       try {
+        let freshlyGeneratedToken = '';
         // Check if Upstox OAuth redirected back to root URL with ?code=...
         const urlParams = new URLSearchParams(window.location.search);
         const oauthCode = urlParams.get('code');
         if (oauthCode) {
           try {
-            const cleanRedirectUri = window.location.origin;
-            const tokenRes = await fetch('/api/market/token', {
+            const tokenRes = await apiFetch('/api/market/token', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               signal: initCtrl.signal,
               body: JSON.stringify({
                 code: oauthCode,
-                redirectUri: cleanRedirectUri,
               }),
             });
             const tokenData = await tokenRes.json();
             if (tokenData.accessToken) {
-              safeStorage.setItem('upstox_daily_token', tokenData.accessToken);
-              safeStorage.setItem('upstox_token_date', new Date().toLocaleDateString('en-IN'));
+              freshlyGeneratedToken = String(tokenData.accessToken);
+              safeStorage.setItem('upstox_token_date', getTodayIstDateString());
               window.history.replaceState({}, document.title, window.location.pathname);
             }
           } catch {
@@ -49,29 +61,26 @@ export const useAppBootstrap = ({
         }
 
         if (!isMounted) return;
-        const savedDailyToken = safeStorage.getItem('upstox_daily_token') || '';
-
         const headers: Record<string, string> = {};
-        if (savedDailyToken) {
-          headers['Authorization'] = `Bearer ${savedDailyToken}`;
+        if (freshlyGeneratedToken) {
+          headers['Authorization'] = `Bearer ${freshlyGeneratedToken}`;
         }
 
         const [botRes, configRes, historyRes] = await Promise.allSettled([
-          fetch('/api/bot/config', { signal: initCtrl.signal }).then((r) =>
+          apiFetch('/api/bot/config', { signal: initCtrl.signal }).then((r) =>
             r.ok ? r.json() : null,
           ),
-          fetch('/api/market/config', { headers, signal: initCtrl.signal }).then((r) =>
+          apiFetch('/api/market/config', { headers, signal: initCtrl.signal }).then((r) =>
             r.ok ? r.json() : null,
           ),
-          fetch('/api/history', { signal: initCtrl.signal }).then((r) => (r.ok ? r.json() : null)),
+          apiFetch('/api/history', { signal: initCtrl.signal }).then((r) =>
+            r.ok ? r.json() : null,
+          ),
         ]);
 
         if (!isMounted) return;
-        let serverUserExplicitMode = false;
-        let hasPreferredMode = false;
 
         if (botRes.status === 'fulfilled' && botRes.value) {
-          serverUserExplicitMode = Boolean(botRes.value.userExplicitlySelectedMode);
           const savedModeIsValid = (v: string | null): v is ExecutionMode => {
             return v === 'PAPER_TRADING' || v === 'UPSTOX_LIVE';
           };
@@ -79,7 +88,6 @@ export const useAppBootstrap = ({
           const saved = safeStorage.getItem('aizabiz_preferred_trading_mode');
           if (saved === 'PAPER_TRADING' || savedModeIsValid(saved)) {
             preferredMode = saved as ExecutionMode;
-            hasPreferredMode = true;
           }
           const finalMode: ExecutionMode =
             preferredMode ||
@@ -89,7 +97,7 @@ export const useAppBootstrap = ({
           setMode(finalMode);
           setBotConfig((prev) => ({ ...prev, ...botRes.value, mode: finalMode }));
           if (preferredMode && botRes.value.mode !== preferredMode) {
-            fetch('/api/bot/config', {
+            apiFetch('/api/bot/config', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ ...botRes.value, mode: preferredMode }),
@@ -100,29 +108,12 @@ export const useAppBootstrap = ({
         }
         if (configRes.status === 'fulfilled' && configRes.value) {
           const cfg = configRes.value;
-          // Only clear savedDailyToken if user explicitly cleared it or JWT exp timestamp has passed
-          let isJwtExpired = false;
-          if (savedDailyToken) {
-            try {
-              const parts = savedDailyToken.split('.');
-              if (parts.length === 3) {
-                const payload = JSON.parse(atob(parts[1]));
-                if (payload?.exp && Date.now() / 1000 > payload.exp + 60) {
-                  isJwtExpired = true;
-                }
-              }
-            } catch {
-              // Ignored
-            }
-          }
-          if (cfg.tokenExpired && isJwtExpired) {
-            safeStorage.removeItem('upstox_daily_token');
+          if (cfg.tokenExpired) {
             cfg.accessToken = '';
           } else if (cfg.accessToken) {
-            safeStorage.setItem('upstox_daily_token', cfg.accessToken);
             cfg.isConnected = true;
-          } else if (savedDailyToken && !isJwtExpired && !cfg.accessToken) {
-            cfg.accessToken = savedDailyToken;
+          } else if (freshlyGeneratedToken) {
+            cfg.accessToken = freshlyGeneratedToken;
             cfg.isConnected = true;
           }
           setApiConfig((prev) => ({
@@ -130,19 +121,14 @@ export const useAppBootstrap = ({
             ...cfg,
             isConnected: Boolean(cfg.accessToken || cfg.isConnected),
           }));
-          if (cfg.accessToken && !serverUserExplicitMode && !hasPreferredMode) {
-            setMode('UPSTOX_LIVE');
-          }
         }
         if (historyRes.status === 'fulfilled' && Array.isArray(historyRes.value)) {
           const parsedInitHistory = historyRes.value.map((t: Position) => ({
             ...t,
             mode: t.mode || 'PAPER_TRADING',
           }));
-          setTradeHistory(parsedInitHistory);
-          if (parsedInitHistory.length === 0) {
-            safeStorage.removeItem('aizabiz_persisted_trade_history_v2');
-            safeStorage.removeItem('aizabiz_persisted_trade_history_v3');
+          if (parsedInitHistory.length > 0) {
+            setTradeHistory((prev) => mergeUniqueTradeHistory(prev, parsedInitHistory));
           }
         }
       } catch (err) {
@@ -160,20 +146,12 @@ export const useAppBootstrap = ({
       activeSyncCtrl = ctrl;
       const timeoutId = setTimeout(() => ctrl.abort(), 5000);
       try {
-        const syncToken = safeStorage.getItem('upstox_daily_token') || '';
-        const syncHeaders: Record<string, string> = {};
-        if (syncToken) syncHeaders['Authorization'] = `Bearer ${syncToken}`;
-
-        const res = await fetch('/api/market/config', {
-          headers: syncHeaders,
+        const res = await apiFetch('/api/market/config', {
           signal: ctrl.signal,
         });
         if (res.ok && isMounted) {
           const cfg = await res.json();
           if (cfg && typeof cfg.isConnected === 'boolean') {
-            if (cfg.isConnected && cfg.accessToken) {
-              safeStorage.setItem('upstox_daily_token', cfg.accessToken);
-            }
             setApiConfig((prev) => {
               const nextAccessToken = cfg.accessToken || (cfg.tokenExpired ? '' : prev.accessToken);
               const nextAvailableMargin = Number(cfg.availableMargin ?? prev.availableMargin);
@@ -203,6 +181,17 @@ export const useAppBootstrap = ({
                   ? cfg.isFixedProxyActive
                   : prev.isFixedProxyActive;
               const nextProxyError = cfg.proxyError ?? prev.proxyError;
+              const nextHasApiKey =
+                typeof cfg.hasApiKey === 'boolean' ? cfg.hasApiKey : prev.hasApiKey;
+              const nextHasApiSecret =
+                typeof cfg.hasApiSecret === 'boolean' ? cfg.hasApiSecret : prev.hasApiSecret;
+              const nextHasPin = typeof cfg.hasPin === 'boolean' ? cfg.hasPin : prev.hasPin;
+              const nextHasTotpSecret =
+                typeof cfg.hasTotpSecret === 'boolean' ? cfg.hasTotpSecret : prev.hasTotpSecret;
+              const nextHasMobile =
+                typeof cfg.hasMobile === 'boolean' ? cfg.hasMobile : prev.hasMobile;
+              const nextMaskedMobile = cfg.maskedMobile ?? prev.maskedMobile;
+              const nextLastDiagnostic = cfg.lastWebhookDiagnostic ?? prev.lastWebhookDiagnostic;
 
               if (
                 prev.isConnected === cfg.isConnected &&
@@ -225,7 +214,14 @@ export const useAppBootstrap = ({
                 prev.serverSecondaryIp === nextServerSecondaryIp &&
                 prev.actualDetectedIp === nextActualDetectedIp &&
                 prev.isFixedProxyActive === nextIsFixedProxyActive &&
-                prev.proxyError === nextProxyError
+                prev.proxyError === nextProxyError &&
+                prev.hasApiKey === nextHasApiKey &&
+                prev.hasApiSecret === nextHasApiSecret &&
+                prev.hasPin === nextHasPin &&
+                prev.hasTotpSecret === nextHasTotpSecret &&
+                prev.hasMobile === nextHasMobile &&
+                prev.maskedMobile === nextMaskedMobile &&
+                prev.lastWebhookDiagnostic === nextLastDiagnostic
               ) {
                 return prev;
               }
@@ -253,6 +249,13 @@ export const useAppBootstrap = ({
                 actualDetectedIp: nextActualDetectedIp,
                 isFixedProxyActive: nextIsFixedProxyActive,
                 proxyError: nextProxyError,
+                hasApiKey: nextHasApiKey,
+                hasApiSecret: nextHasApiSecret,
+                hasPin: nextHasPin,
+                hasTotpSecret: nextHasTotpSecret,
+                hasMobile: nextHasMobile,
+                maskedMobile: nextMaskedMobile,
+                lastWebhookDiagnostic: nextLastDiagnostic,
               };
             });
           }
@@ -271,5 +274,5 @@ export const useAppBootstrap = ({
       activeSyncCtrl?.abort();
       clearInterval(configSyncInterval);
     };
-  }, [setMode, setBotConfig, setApiConfig, setTradeHistory]);
+  }, [isTerminalLocked, setMode, setBotConfig, setApiConfig, setTradeHistory]);
 };

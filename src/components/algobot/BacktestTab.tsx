@@ -1,5 +1,6 @@
 import React from 'react';
 import { Info, BarChart3, LineChart } from 'lucide-react';
+import { calculateTradeCharges } from '../../utils/indicators';
 import type { Language, Position } from '../../types';
 
 interface BacktestTabProps {
@@ -7,23 +8,47 @@ interface BacktestTabProps {
   tradeHistory: Position[];
 }
 export const BacktestTab: React.FC<BacktestTabProps> = ({ language, tradeHistory }) => {
-  const totalTrades = tradeHistory.length;
-  const winningTrades = tradeHistory.filter((t) => (t.realizedPnL || 0) > 0);
-  const losingTrades = tradeHistory.filter((t) => (t.realizedPnL || 0) < 0);
-  const winRate = totalTrades > 0 ? ((winningTrades.length / totalTrades) * 100).toFixed(1) : '0.0';
-  const totalNetProfit = tradeHistory.reduce((sum, t) => sum + (t.realizedPnL || 0), 0);
-  const grossProfit = winningTrades.reduce((sum, t) => sum + (t.realizedPnL || 0), 0);
-  const grossLoss = Math.abs(losingTrades.reduce((sum, t) => sum + (t.realizedPnL || 0), 0));
-  const totalBrokerageCharges = tradeHistory.reduce((sum, t) => {
+  const getTradeGross = (t: Position): number => {
+    if (t.realizedPnL !== undefined) return Number(t.realizedPnL);
+    const isShort = t.type === 'SELL';
+    const entryP = Number(t.buyPrice || 0);
+    const exitP = Number(t.sellPrice || t.currentLTP || entryP);
+    const qty = Math.max(1, Number(t.quantity || 1));
+    return isShort ? (entryP - exitP) * qty : (exitP - entryP) * qty;
+  };
+  const getTradeBrokerage = (t: Position): number => {
     const chg = Number(t.brokerageCharges || 0);
-    if (chg > 0) return sum + chg;
-    const buyVal = Number(t.buyPrice || 0) * Math.max(1, Number(t.quantity || 1));
-    const sellVal =
-      Number(t.sellPrice || t.currentLTP || t.buyPrice || 0) * Math.max(1, Number(t.quantity || 1));
-    const est = 40 + sellVal * 0.00125 + (buyVal + sellVal) * 0.0005 + 40 * 0.18;
-    return sum + est;
-  }, 0);
-  const netProfitAfterCharges = totalNetProfit - totalBrokerageCharges;
+    if (chg > 0) return chg;
+    const isShort = t.type === 'SELL';
+    const isOpt = Boolean(
+      t.isOption ||
+        /\b(CE|PE)\b/i.test(t.symbol || '') ||
+        String(t.instrumentKey || '').includes('FO'),
+    );
+    const entryP = Number(t.buyPrice || 0);
+    const exitP = Number(t.sellPrice || t.currentLTP || entryP);
+    const qty = Math.max(1, Number(t.quantity || 1));
+    return calculateTradeCharges(
+      isShort ? exitP : entryP,
+      qty,
+      isOpt,
+      isShort ? entryP : exitP,
+      t.instrumentKey || t.symbol,
+    ).roundTripCharges;
+  };
+  const getTradeNet = (t: Position): number =>
+    t.netRealizedPnL !== undefined
+      ? Number(t.netRealizedPnL)
+      : getTradeGross(t) - getTradeBrokerage(t);
+
+  const totalTrades = tradeHistory.length;
+  const winningTrades = tradeHistory.filter((t) => getTradeGross(t) > 0);
+  const losingTrades = tradeHistory.filter((t) => getTradeGross(t) < 0);
+  const winRate = totalTrades > 0 ? ((winningTrades.length / totalTrades) * 100).toFixed(1) : '0.0';
+  const grossProfit = winningTrades.reduce((sum, t) => sum + getTradeGross(t), 0);
+  const grossLoss = Math.abs(losingTrades.reduce((sum, t) => sum + getTradeGross(t), 0));
+  const totalBrokerageCharges = tradeHistory.reduce((sum, t) => sum + getTradeBrokerage(t), 0);
+  const netProfitAfterCharges = tradeHistory.reduce((sum, t) => sum + getTradeNet(t), 0);
   const profitFactor =
     grossLoss > 0 ? (grossProfit / grossLoss).toFixed(2) : grossProfit > 0 ? '∞' : '0.00';
   const avgWin = winningTrades.length > 0 ? grossProfit / winningTrades.length : 0;

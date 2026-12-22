@@ -1,5 +1,5 @@
 import { translations } from '../../translations';
-import type { Language } from '../../types';
+import type { Language, Position } from '../../types';
 
 export type Translations = (typeof translations)[Language];
 export type TabKey =
@@ -29,6 +29,7 @@ export interface SupervisorActivePosition {
   autoStopLoss?: number;
   autoTarget?: number;
   currentNetProfit: number;
+  liveParameterAudit?: Position['liveParameterAudit'];
 }
 
 export interface SupervisorAutoHealEntry {

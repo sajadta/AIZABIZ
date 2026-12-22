@@ -2,9 +2,10 @@
 import type { Request, Response } from "express";
 import { upstoxConfig, getLastQuotesCache } from "../../../state";
 import { refreshCentralUpstoxQuotes, fetchRealNseQuotesFallback } from "../../../services/marketData";
+import { requireTerminalAuth } from "../../../lib/securityLock";
 
 export function registerQuoteRoutes(app: any) {
-  app.get("/api/market/quotes", async (req: Request, res: Response) => {
+  app.get("/api/market/quotes", requireTerminalAuth, async (req: Request, res: Response) => {
     const token =
       req.headers.authorization?.replace("Bearer ", "") ||
       upstoxConfig.accessToken;

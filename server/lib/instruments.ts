@@ -4,6 +4,8 @@ export {
   getInstrumentKey,
   getNextExpiry,
   getUnderlyingOptionInstrumentKey,
+  getIndexStrikeStep,
+  isPositionForIndex,
   lotSizeCache,
 } from './instruments/instrumentKeys';
 export { shouldHoldOvernightBTST } from './instruments/btst';

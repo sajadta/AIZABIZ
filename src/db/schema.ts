@@ -9,9 +9,16 @@ import {
   jsonb,
 } from 'drizzle-orm/pg-core';
 
+export const users = pgTable('users', {
+  id: serial('id').primaryKey(),
+  uid: text('uid').notNull().unique(),
+  email: text('email').notNull(),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
 export const tradeHistory = pgTable('trade_history', {
   id: serial('id').primaryKey(),
-  tradeId: varchar('trade_id', { length: 255 }).notNull(),
+  tradeId: varchar('trade_id', { length: 255 }).notNull().unique(),
   symbol: varchar('symbol', { length: 255 }).notNull(),
   type: varchar('type', { length: 50 }).notNull(),
   buyPrice: doublePrecision('buy_price').notNull(),

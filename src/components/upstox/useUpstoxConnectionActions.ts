@@ -4,6 +4,8 @@ import { useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import type { Language, UpstoxApiConfig } from '../../types';
 import { errorMessage } from '../../utils/errors';
+import { apiFetch } from '../../utils/terminalAuth';
+import { formatIstTime, getTodayIstDateString } from '../../utils/istTime';
 
 export interface UpstoxConnectionActionsParams {
   language: Language;
@@ -42,20 +44,13 @@ export function useUpstoxConnectionActions({
     setCheckingStatus(true);
     setStatusMsg(null);
     try {
-      let localTok = accessToken || config.accessToken || '';
-      if (!localTok) {
-        try {
-          localTok = localStorage.getItem('upstox_daily_token') || '';
-        } catch {
-          /* ignored */
-        }
-      }
+      const localTok = accessToken || config.accessToken || '';
       const reqHeaders: Record<string, string> = {};
       if (localTok) reqHeaders['Authorization'] = `Bearer ${localTok}`;
 
       const [cfgRes, proxyRes] = await Promise.all([
-        fetch('/api/market/config', { headers: reqHeaders }),
-        fetch('/api/market/proxy-status').catch(() => null),
+        apiFetch('/api/market/config', { headers: reqHeaders }),
+        apiFetch('/api/market/proxy-status').catch(() => null),
       ]);
       const data = await cfgRes.json();
       const pData = proxyRes ? await proxyRes.json().catch(() => null) : null;
@@ -70,13 +65,8 @@ export function useUpstoxConnectionActions({
         setLiveHoldingsCount(typeof data.holdingsCount === 'number' ? data.holdingsCount : null);
         if (data.accessToken) {
           setAccessToken(data.accessToken);
-          try {
-            localStorage.setItem('upstox_daily_token', data.accessToken);
-          } catch {
-            /* ignored */
-          }
         }
-        if (data.serverSecondaryIp && data.serverSecondaryIp !== '34.180.11.27') {
+        if (data.serverSecondaryIp) {
           setContainerIp(data.serverSecondaryIp);
         }
         await onSaveConfig({
@@ -155,7 +145,7 @@ export function useUpstoxConnectionActions({
     setStatusMsg(null);
 
     try {
-      const res = await fetch('/api/market/daily-token', {
+      const res = await apiFetch('/api/market/daily-token', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ accessToken: cleanToken }),
@@ -165,8 +155,8 @@ export function useUpstoxConnectionActions({
 
       if (data.success) {
         try {
-          const todayStr = new Date().toLocaleDateString('en-IN');
-          localStorage.setItem('upstox_daily_token', cleanToken);
+          const todayStr = getTodayIstDateString();
+          localStorage.removeItem('upstox_daily_token');
           localStorage.setItem('upstox_token_date', todayStr);
         } catch {
           /* ignored */
@@ -177,8 +167,7 @@ export function useUpstoxConnectionActions({
           isConnected: true,
           userName: data.profile?.userName || '',
           userClientCode: data.profile?.userClientCode || '',
-          tokenGeneratedAt:
-            data.profile?.tokenGeneratedAt || new Date().toLocaleTimeString('en-IN'),
+          tokenGeneratedAt: data.profile?.tokenGeneratedAt || formatIstTime(),
           tokenExpiresAt: data.profile?.tokenExpiresAt || 'Tomorrow 03:30 AM',
           todayTokenValid: true,
         });
@@ -188,7 +177,7 @@ export function useUpstoxConnectionActions({
           type: 'success',
           text:
             language === 'ml'
-              ? `✅ ടോക്കൺ പരിശോധിച്ചു! ${data.profile?.userName || 'Sajad'} (${data.profile?.userClientCode || ''}) അക്കൗണ്ട് ലൈവ് ആയി കണക്റ്റായി!`
+              ? `✅ ടോക്കൺ പരിശോധിച്ചു! ${data.profile?.userName || 'Upstox Account'} (${data.profile?.userClientCode || ''}) അക്കൗണ്ട് ലൈവ് ആയി കണക്റ്റായി!`
               : `✅ Token Verified! Connected live to ${data.profile?.userName || 'Upstox Account'}.`,
         });
       } else {

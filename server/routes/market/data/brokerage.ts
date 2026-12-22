@@ -3,9 +3,10 @@ import type { Request, Response } from "express";
 import { upstoxConfig } from "../../../state";
 import { getInstrumentKey } from "../../../lib/instruments";
 import { fetchLiveUpstoxCharges } from "../../../lib/charges";
+import { requireTerminalAuth } from "../../../lib/securityLock";
 
 export function registerBrokerageRoutes(app: any) {
-  app.get("/api/market/brokerage", async (req: Request, res: Response) => {
+  app.get("/api/market/brokerage", requireTerminalAuth, async (req: Request, res: Response) => {
     const token =
       req.headers.authorization?.replace("Bearer ", "") ||
       upstoxConfig.accessToken;

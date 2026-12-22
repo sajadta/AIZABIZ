@@ -103,10 +103,18 @@ export function applyTrendVeto(p: ApplyTrendVetoParams): ApplyTrendVetoResult {
   }
   const isBoxCompressedChop =
     chopSlice.length >= 10 &&
-    chopBoxRangePct < 0.14 &&
+    chopBoxRangePct < 0.16 &&
     adxVal < 20 &&
     (emaCrossbacks >= 2 || rvol < 1.25);
-  const isSidewaysChopRegime = (adxVal < 15 && rvol < 0.95) || isBoxCompressedChop;
+
+  // Time-of-day awareness: Indian market mid-day lull (10:30 - 13:15 IST) is prone to sideways theta traps.
+  // In this window, block entries when both ADX is non-trending (< 20) and volume is sub-par (< 1.25x).
+  const istNowMins = (new Date().getUTCHours() * 60 + new Date().getUTCMinutes() + 330) % 1440;
+  const isMiddayLull = istNowMins >= 10 * 60 + 30 && istNowMins <= 13 * 60 + 15;
+  const isMiddayLowMomentum = isMiddayLull && adxVal < 20 && rvol < 1.25;
+
+  const isSidewaysChopRegime =
+    (adxVal < 16 && rvol < 1.0) || isBoxCompressedChop || isMiddayLowMomentum;
   if (isSidewaysChopRegime) {
     bullishPoints = Math.min(bullishPoints, 45);
     bearishPoints = Math.min(bearishPoints, 45);

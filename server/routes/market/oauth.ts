@@ -5,10 +5,13 @@ import { upstoxConfig, botConfig, invalidTokens, setCachedUpstoxLivePositions } 
 import { saveTokenBackupToDisk } from "../../lib/tokens";
 import { savePostgresDb } from "../../services/persistence";
 import { publishTokenToCloudRelay, resetVerifiedTokenCache } from "../../services/tokenSync";
+import { applyUpstoxTokenToConfig } from "../../services/tokenActivationState";
+import { escapeHtml, requireTerminalAuth } from "../../lib/securityLock";
+import { resolveUpstoxRedirectUri } from "../../lib/upstoxRedirect";
 
 export function registerOauthRoutes(app: express.Application) {
   // Upstox V3 Access Token Request (Sends 1-Click Approval Notification to Upstox Mobile App & WhatsApp -> Pushes token to /api/market/webhook)
-  app.post("/api/market/request-token-v3", async (req: Request, res: Response) => {
+  app.post("/api/market/request-token-v3", requireTerminalAuth, async (req: Request, res: Response) => {
     const { apiKey, apiSecret } = req.body;
     const key = String(apiKey || upstoxConfig.apiKey || process.env.UPSTOX_API_KEY || "").trim();
     const secret = String(
@@ -74,12 +77,12 @@ export function registerOauthRoutes(app: express.Application) {
     }
   });
 
-  app.get("/api/market/auth-url", (req: Request, res: Response) => {
+  app.get("/api/market/auth-url", requireTerminalAuth, (req: Request, res: Response) => {
     const apiKey = (req.query.apiKey as string) || upstoxConfig.apiKey;
     const protocol = (req.headers["x-forwarded-proto"] as string) || req.protocol || "https";
     const host = req.headers.host || "localhost:3000";
     const redirectUri =
-      (req.query.redirectUri as string) || upstoxConfig.redirectUri || `${protocol}://${host}/api/market/callback`;
+      (req.query.redirectUri as string) || resolveUpstoxRedirectUri({ protocol, host });
 
     if (!apiKey) {
       return res.status(400).json({
@@ -92,7 +95,7 @@ export function registerOauthRoutes(app: express.Application) {
   });
 
   // Token Exchange Callback Handler (POST from UI & GET from OAuth Redirect)
-  app.post("/api/market/token", async (req: Request, res: Response) => {
+  app.post("/api/market/token", requireTerminalAuth, async (req: Request, res: Response) => {
     const { code, cmode, apiKey, apiSecret, redirectUri } = req.body;
     let rawCode = (code || cmode || "").trim();
     let detectedRedirectUri = "";
@@ -115,7 +118,7 @@ export function registerOauthRoutes(app: express.Application) {
     ).trim();
     const protocol = (req.headers["x-forwarded-proto"] as string) || req.protocol || "https";
     const host = req.headers.host || "localhost:3000";
-    const uri = (redirectUri || detectedRedirectUri || upstoxConfig.redirectUri || `${protocol}://${host}/api/market/callback`).trim();
+    const uri = (redirectUri || detectedRedirectUri || resolveUpstoxRedirectUri({ protocol, host })).trim();
 
     if (!rawCode || !key || !secret) {
       return res.status(400).json({
@@ -153,15 +156,13 @@ export function registerOauthRoutes(app: express.Application) {
 
       const data = await response.json();
       if (data.access_token) {
-        upstoxConfig.accessToken = data.access_token;
-        upstoxConfig.userName = data.user_name || "Upstox Trader";
-        upstoxConfig.userEmail = data.email || upstoxConfig.userEmail || "";
-        upstoxConfig.userClientCode = data.user_id || upstoxConfig.userClientCode || "";
-        upstoxConfig.tokenGeneratedAt = new Date().toLocaleTimeString("en-IN");
-        upstoxConfig.tokenExpiresAt = "Tomorrow 03:30 AM";
-        if (!botConfig.userExplicitlySelectedMode) {
-          botConfig.mode = "UPSTOX_LIVE";
-        }
+        applyUpstoxTokenToConfig(upstoxConfig, botConfig, {
+          accessToken: data.access_token,
+          userName: data.user_name || "Upstox Trader",
+          userEmail: data.email || upstoxConfig.userEmail || "",
+          userClientCode: data.user_id || upstoxConfig.userClientCode || "",
+          tokenExpiresAt: "Tomorrow 03:30 AM",
+        });
         invalidTokens.delete(data.access_token);
         resetVerifiedTokenCache();
         setCachedUpstoxLivePositions({ timestamp: 0, list: [] });
@@ -206,7 +207,7 @@ export function registerOauthRoutes(app: express.Application) {
 
     const protocol = (req.headers["x-forwarded-proto"] as string) || req.protocol || "https";
     const host = req.headers.host;
-    const callbackUri = upstoxConfig.redirectUri || `${protocol}://${host}/api/market/callback`;
+    const callbackUri = resolveUpstoxRedirectUri({ protocol, host });
 
     try {
       const params = new URLSearchParams();
@@ -231,15 +232,13 @@ export function registerOauthRoutes(app: express.Application) {
       const data = await response.json();
 
       if (data.access_token) {
-        upstoxConfig.accessToken = data.access_token;
-        upstoxConfig.userName = data.user_name || "Upstox Trader";
-        upstoxConfig.userEmail = data.email || upstoxConfig.userEmail || "";
-        upstoxConfig.userClientCode = data.user_id || "";
-        upstoxConfig.tokenGeneratedAt = new Date().toLocaleTimeString("en-IN");
-        upstoxConfig.tokenExpiresAt = "Tomorrow 03:30 AM";
-        if (!botConfig.userExplicitlySelectedMode) {
-          botConfig.mode = "UPSTOX_LIVE";
-        }
+        applyUpstoxTokenToConfig(upstoxConfig, botConfig, {
+          accessToken: data.access_token,
+          userName: data.user_name || "Upstox Trader",
+          userEmail: data.email || upstoxConfig.userEmail || "",
+          userClientCode: data.user_id || "",
+          tokenExpiresAt: "Tomorrow 03:30 AM",
+        });
         invalidTokens.delete(data.access_token);
         resetVerifiedTokenCache();
         setCachedUpstoxLivePositions({ timestamp: 0, list: [] });
@@ -247,46 +246,48 @@ export function registerOauthRoutes(app: express.Application) {
         savePostgresDb().catch(() => { /* ignore */ });
         publishTokenToCloudRelay(data.access_token).catch(() => { /* ignore */ });
 
+        const safeUser = escapeHtml(upstoxConfig.userName);
+        const safeCode = escapeHtml(upstoxConfig.userClientCode);
         return res.send(`
           <html><body style="background:#0b0f19;color:#34d399;font-family:sans-serif;padding:40px;text-align:center;">
             <h2>✅ Upstox Access Token വിജയകരമായി ആക്റ്റീവ് ആയി!</h2>
-            <p style="color:#cbd5e1;">അക്കൗണ്ട്: <b>${upstoxConfig.userName} (${upstoxConfig.userClientCode})</b></p>
+            <p style="color:#cbd5e1;">അക്കൗണ്ട്: <b>${safeUser} (${safeCode})</b></p>
             <p style="color:#94a3b8;font-size:13px;">ഈ വിൻഡോ തനിയെ അടയും, അല്ലെങ്കിൽ ആപ്പിലേക്ക് തിരികെ പോകാം.</p>
             <script>
               try {
-                localStorage.setItem('upstox_daily_token', ${JSON.stringify(data.access_token)});
                 if (window.opener) {
                   window.opener.postMessage({
                     type: 'UPSTOX_OAUTH_SUCCESS',
                     accessToken: ${JSON.stringify(data.access_token)},
                     userName: ${JSON.stringify(upstoxConfig.userName)},
                     userClientCode: ${JSON.stringify(upstoxConfig.userClientCode)}
-                  }, '*');
+                  }, window.location.origin);
                   setTimeout(() => window.close(), 1200);
                 } else {
                   setTimeout(() => { window.location.href = '/'; }, 1500);
                 }
               } catch (e) {
-        // Ignored
-      }
+                // Ignored
+              }
             </script>
           </body></html>
         `);
       } else {
+        const safeErr = escapeHtml(data.errors?.[0]?.message || "API Secret ആപ്പിൽ സേവ് ചെയ്യാത്തതിനാൽ ഓട്ടോ-എക്സ്ചേഞ്ച് നടന്നില്ല");
         return res.send(`
           <html><body style="background:#0b0f19;color:#fbbf24;font-family:sans-serif;padding:30px;text-align:center;">
             <h3>Upstox Authorization Code ലഭിച്ചു!</h3>
             <p style="color:#cbd5e1;">താഴെ കാണുന്ന കോഡ് കോപ്പി ചെയ്ത് ആപ്പിലെ "code=" ബോക്സിൽ പേസ്റ്റ് ചെയ്യുക:</p>
-            <div style="background:#1e293b;padding:14px;border-radius:10px;color:#38bdf8;font-family:monospace;font-size:18px;margin:16px auto;max-width:400px;word-break:break-all;">${code}</div>
-            <p style="color:#f87171;font-size:12px;">(${data.errors?.[0]?.message || "API Secret ആപ്പിൽ സേവ് ചെയ്യാത്തതിനാൽ ഓട്ടോ-എക്സ്ചേഞ്ച് നടന്നില്ല"})</p>
+            <div style="background:#1e293b;padding:14px;border-radius:10px;color:#38bdf8;font-family:monospace;font-size:18px;margin:16px auto;max-width:400px;word-break:break-all;">${escapeHtml(code)}</div>
+            <p style="color:#f87171;font-size:12px;">(${safeErr})</p>
           </body></html>
         `);
       }
-    } catch (err: any) {
+    } catch {
       return res.send(`
         <html><body style="background:#0b0f19;color:#fbbf24;font-family:sans-serif;padding:30px;text-align:center;">
           <h3>Upstox Authorization Code:</h3>
-          <div style="background:#1e293b;padding:14px;border-radius:10px;color:#38bdf8;font-family:monospace;font-size:18px;margin:16px auto;max-width:400px;">${code}</div>
+          <div style="background:#1e293b;padding:14px;border-radius:10px;color:#38bdf8;font-family:monospace;font-size:18px;margin:16px auto;max-width:400px;word-break:break-all;">${escapeHtml(code)}</div>
         </body></html>
       `);
     }

@@ -1,6 +1,6 @@
 // Core confluence scoring engine: 11 layered checks that convert indicator
 // readings into bullish/bearish points, trend gates and the market regime mode.
-import type { CandleData, IndicatorReadings } from '../../../types';
+import type { CandleData, IndicatorReadings, StrategyKey } from '../../../types';
 import type { RealOptionMetrics } from '../optionTypes';
 import { buildMtfTrend } from './mtfTrend';
 import { detectCandlePattern } from './candlePatterns';
@@ -28,6 +28,7 @@ export interface ConfluenceEngineParams {
   vwapPrice: number;
   currentLtp: number;
   optionMetrics?: RealOptionMetrics;
+  strategy?: StrategyKey;
 }
 
 export interface ConfluenceEngineResult {
@@ -81,6 +82,7 @@ export function runConfluenceEngine(params: ConfluenceEngineParams): ConfluenceE
     vwapPrice,
     currentLtp,
     optionMetrics,
+    strategy = 'PROFIT_MAX_100_PERCENT_MATRIX',
   } = params;
 
   const core = applyCoreScoring({
@@ -96,6 +98,7 @@ export function runConfluenceEngine(params: ConfluenceEngineParams): ConfluenceE
     adxValue,
     atr14,
     currentLtp,
+    strategy,
   });
   let bullishPoints = core.bullishPoints;
   let bearishPoints = core.bearishPoints;

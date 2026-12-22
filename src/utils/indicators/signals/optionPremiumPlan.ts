@@ -2,6 +2,7 @@
 // one-lot capital/brokerage notes for the rationale text.
 import type { RealOptionMetrics } from '../optionTypes';
 import { calculateTradeCharges } from '../tradeMath';
+import { computeBoundedRunwayPoints } from './targetForecast';
 
 export interface OptionPremiumPlanParams {
   optSymbol: string;
@@ -19,6 +20,7 @@ export interface OptionPremiumPlanParams {
   target3: number;
   rationale: string;
   rationaleMalayalam: string;
+  signalType?: 'BUY' | 'SELL' | 'HOLD';
 }
 
 export interface OptionPremiumPlan {
@@ -42,6 +44,7 @@ export function buildOptionPremiumPlan(params: OptionPremiumPlanParams): OptionP
     nearestResistance,
     realOptionPrice,
     optionMetrics,
+    signalType,
   } = params;
   let { rationale, rationaleMalayalam } = params;
 
@@ -80,16 +83,14 @@ export function buildOptionPremiumPlan(params: OptionPremiumPlanParams): OptionP
     );
     optSL = Number((optEntry - dynamicOptionRiskPts).toFixed(2));
 
-    // Dynamic Reward Runway mapped to underlying key Resistance/Support
-    const underlyingRunwayToTarget = isBullish
-      ? Math.max(
-          atr14 * 2.2,
-          nearestResistance > currentLtp + 5 ? nearestResistance - currentLtp : atr14 * 2.5,
-        )
-      : Math.max(
-          atr14 * 2.2,
-          currentLtp - nearestSupport > 5 ? currentLtp - nearestSupport : atr14 * 2.5,
-        );
+    // Dynamic Reward Runway mapped to underlying key Resistance/Support (bounded for realistic intraday ATR moves)
+    const underlyingRunwayToTarget = computeBoundedRunwayPoints({
+      isBullish,
+      atr14: Math.max(1, atr14),
+      currentLtp,
+      nearestResistance: nearestResistance > currentLtp + 5 ? nearestResistance : currentLtp + atr14 * 2.5,
+      nearestSupport: currentLtp - nearestSupport > 5 ? nearestSupport : currentLtp - atr14 * 2.5,
+    });
     const deltaMappedRunway = underlyingRunwayToTarget * optDelta;
     const dynamicRewardPts = Math.max(dynamicOptionRiskPts * 1.85, deltaMappedRunway);
 
@@ -111,7 +112,13 @@ export function buildOptionPremiumPlan(params: OptionPremiumPlanParams): OptionP
       optionMetrics?.lotSize && optionMetrics.lotSize > 1
         ? optionMetrics.lotSize
         : defaultLotForIndex;
-    const oneLotCharges = calculateTradeCharges(optEntry, lotSzForCalc, true, optT1);
+    const oneLotCharges = calculateTradeCharges(
+      optEntry,
+      lotSzForCalc,
+      true,
+      optT1,
+      optSymbol || indexPrefix,
+    );
     const estBrokerage = optionMetrics?.estimatedBrokerage ?? oneLotCharges.roundTripCharges;
     const totalReqWithBrok =
       optionMetrics?.totalRequiredWithBrokerage ?? oneLotCharges.totalRequiredWithBrokerage;
@@ -122,8 +129,10 @@ export function buildOptionPremiumPlan(params: OptionPremiumPlanParams): OptionP
     if (optionMetrics) {
       const capNoteEn = ` | 1 Lot (${lotSzForCalc} Qty): Premium ₹${oneLotCharges.tradeValue.toLocaleString('en-IN')} + Brokerage & Taxes ₹${estBrokerage.toFixed(0)} = Total ₹${totalReqWithBrok.toLocaleString('en-IN')} (Est. Net Profit: +₹${netProfit1Lot.toFixed(0)})${optionMetrics.affordableLots ? ` [${optionMetrics.affordableLots} Lot Fit Balance]` : ''}`;
       const capNoteMl = ` | 1 ലോട്ട് (${lotSzForCalc} Qty): പ്രീമിയം ₹${oneLotCharges.tradeValue.toLocaleString('en-IN')} + ബ്രോക്കറേജ് & ടാക്സ് ₹${estBrokerage.toFixed(0)} = ആകെ ₹${totalReqWithBrok.toLocaleString('en-IN')} (അറ്റ ലാഭം: +₹${netProfit1Lot.toFixed(0)})${optionMetrics.affordableLots ? ` [ബാലൻസിൽ വാങ്ങാവുന്നത്: ${optionMetrics.affordableLots} Lot]` : ''}`;
-      rationale += ` Selected high-momentum ${optSymbol} @ ₹${optEntry} (Δ ${Number(optionMetrics.delta ?? 0.52).toFixed(2)}, IV ${Number(optionMetrics.iv ?? 14).toFixed(1)}%)${capNoteEn}.`;
-      rationaleMalayalam += ` തിരഞ്ഞെടുത്ത ലാഭകരമായ ഓപ്ഷൻ: ${optSymbol} @ ₹${optEntry} (Δ ${Number(optionMetrics.delta ?? 0.52).toFixed(2)}, IV ${Number(optionMetrics.iv ?? 14).toFixed(1)}%)${capNoteMl}.`;
+      const prefixEn = signalType === 'HOLD' ? 'Watchlist Strike:' : 'Selected high-momentum';
+      const prefixMl = signalType === 'HOLD' ? 'നിരീക്ഷണ സ്ട്രൈക്ക്:' : 'തിരഞ്ഞെടുത്ത ലാഭകരമായ ഓപ്ഷൻ:';
+      rationale += ` ${prefixEn} ${optSymbol} @ ₹${optEntry} (Δ ${Number(optionMetrics.delta ?? 0.52).toFixed(2)}, IV ${Number(optionMetrics.iv ?? 14).toFixed(1)}%)${capNoteEn}.`;
+      rationaleMalayalam += ` ${prefixMl} ${optSymbol} @ ₹${optEntry} (Δ ${Number(optionMetrics.delta ?? 0.52).toFixed(2)}, IV ${Number(optionMetrics.iv ?? 14).toFixed(1)}%)${capNoteMl}.`;
     }
   }
   return { optEntry, optSL, optT1, optT2, optT3, rationale, rationaleMalayalam };

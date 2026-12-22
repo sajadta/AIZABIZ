@@ -3,9 +3,11 @@ import type { Request, Response } from "express";
 import { upstoxConfig, globalLiveQuotes, intradayCandleCache, paperPositions, paperTradeHistory } from "../../../state";
 import { getInstrumentKey, aggregateCandles } from "../../../lib/instruments";
 import { YAHOO_NSE_MAP } from "../../../data/yahooMap";
+import { requireTerminalAuth } from "../../../lib/securityLock";
+import { getTodayIstDateString, getIstDateOffsetString } from "../../../lib/history/timeUtils";
 
 export function registerCandleRoutes(app: any) {
-  app.get("/api/market/candles", async (req: Request, res: Response) => {
+  app.get("/api/market/candles", requireTerminalAuth, async (req: Request, res: Response) => {
     const symbol = req.query.symbol as string as string;
     const interval = (req.query.interval as string) || "1m";
     const token =
@@ -35,11 +37,8 @@ export function registerCandleRoutes(app: any) {
 
       // Upstox API v2 historical candle interval accepts one of (1minute,30minute,day,week,month)
       if (normInterval === "1d") {
-        const today = new Date();
-        const toDate = today.toISOString().split("T")[0];
-        const fromDate = new Date(today.getTime() - 60 * 24 * 60 * 60 * 1000)
-          .toISOString()
-          .split("T")[0];
+        const toDate = getTodayIstDateString();
+        const fromDate = getIstDateOffsetString(-60);
         url = `https://api.upstox.com/v2/historical-candle/${encodeURIComponent(instrumentKey)}/day/${toDate}/${fromDate}`;
       } else {
         url = `https://api.upstox.com/v2/historical-candle/intraday/${encodeURIComponent(instrumentKey)}/1minute`;
@@ -70,11 +69,8 @@ export function registerCandleRoutes(app: any) {
 
       // If intraday returned no candles (e.g., market is closed, weekend, or holiday), fetch recent 1-minute historical candles from Upstox
       if (token && (!data?.data?.candles || data.data.candles.length === 0)) {
-        const today = new Date();
-        const toDate = today.toISOString().split("T")[0];
-        const fromDate = new Date(today.getTime() - 7 * 24 * 60 * 60 * 1000)
-          .toISOString()
-          .split("T")[0];
+        const toDate = getTodayIstDateString();
+        const fromDate = getIstDateOffsetString(-7);
         const histInterval = normInterval === "1d" ? "day" : "1minute";
         const histUrl = `https://api.upstox.com/v2/historical-candle/${encodeURIComponent(instrumentKey)}/${histInterval}/${toDate}/${fromDate}`;
         try {
@@ -162,7 +158,9 @@ export function registerCandleRoutes(app: any) {
 
       // Option Premium Candle Synthesizer: If instrument is an Option contract (CE/PE) and returned no candles,
       // construct realistic option premium candles directly on the option's actual premium scale (₹50 - ₹400)
+      let isSimulated = false;
       if ((!data?.data?.candles || data.data.candles.length === 0) && isOptionContract) {
+        isSimulated = true;
         const allTrades = [...paperPositions, ...paperTradeHistory];
         const matched = allTrades.find(
           (t) => t.symbol === symbol || (t.instrumentKey && t.instrumentKey === instrumentKey) || symbol.includes(t.symbol) || t.symbol.includes(symbol)
@@ -172,7 +170,12 @@ export function registerCandleRoutes(app: any) {
         const exitOrLtp = Number(matched?.sellPrice || matched?.currentLTP || buyPx);
         const targetPx = Number(matched?.target || buyPx * 1.5);
         const stopPx = Number(matched?.stopLoss || buyPx * 0.92);
-        const openTimeMs = matched?.openedAt ? new Date(matched.openedAt).getTime() : Date.now() - 60 * 60 * 1000;
+        const parsedOpenedFallback =
+          matched?.openedAt && !Number.isNaN(Date.parse(matched.openedAt))
+            ? Date.parse(matched.openedAt)
+            : 0;
+        const openTimeMs =
+          Number(matched?.openedAtMs || 0) || parsedOpenedFallback || Date.now() - 60 * 60 * 1000;
         const closeTimeMs = matched?.closeTime ? new Date(matched.closeTime).getTime() : Date.now();
 
         // Step interval
@@ -279,7 +282,15 @@ export function registerCandleRoutes(app: any) {
           }
         }
 
-        return res.json({ success: true, symbol, instrumentKey, interval, candles, liveLtp: liveTickPrice });
+        return res.json({
+          success: true,
+          symbol,
+          instrumentKey,
+          interval,
+          candles,
+          liveLtp: liveTickPrice,
+          isSimulated,
+        });
       }
       return res.json({
         success: false,

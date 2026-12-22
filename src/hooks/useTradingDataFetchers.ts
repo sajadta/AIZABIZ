@@ -1,6 +1,7 @@
 import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 import type { ExecutionMode, Holding, OptionChainData, Order, Position } from '../types';
 import { safeStorage } from '../utils/storage';
+import { apiFetch } from '../utils/terminalAuth';
 import {
   filterLivePositions,
   isSameList,
@@ -9,6 +10,7 @@ import {
   mapPaperOrder,
   mapPaperPosition,
   mergeLiveRows,
+  mergeUniqueTradeHistory,
 } from '../utils/tradingDataMappers';
 
 interface UseTradingDataFetchersParams {
@@ -43,7 +45,7 @@ export const useTradingDataFetchers = ({
   const fetchOptionChain = useCallback(
     async (expiryOverride?: string, symbolOverride?: string) => {
       setOptionChainLoading(true);
-      const token = accessToken || safeStorage.getItem('upstox_daily_token') || '';
+      const token = accessToken || '';
       const headers: Record<string, string> = {};
       if (token) {
         headers['Authorization'] = `Bearer ${token}`;
@@ -55,7 +57,7 @@ export const useTradingDataFetchers = ({
         if (expiryOverride && typeof expiryOverride === 'string') {
           qs.set('expiry', expiryOverride);
         }
-        const res = await fetch(`/api/market/optionchain?${qs.toString()}`, { headers });
+        const res = await apiFetch(`/api/market/optionchain?${qs.toString()}`, { headers });
         if (res.ok) {
           const data = await res.json();
           if (data && data.strikes && data.strikes.length > 0) {
@@ -74,7 +76,7 @@ export const useTradingDataFetchers = ({
 
   // Fetch real Upstox long-term holdings
   const fetchHoldings = useCallback(async () => {
-    const token = accessToken || safeStorage.getItem('upstox_daily_token') || '';
+    const token = accessToken || '';
     if (!token && mode !== 'UPSTOX_LIVE') {
       return;
     }
@@ -85,7 +87,7 @@ export const useTradingDataFetchers = ({
     }
 
     try {
-      const res = await fetch('/api/market/holdings', { headers });
+      const res = await apiFetch('/api/market/holdings', { headers });
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data)) {
@@ -99,7 +101,7 @@ export const useTradingDataFetchers = ({
 
   const fetchHistory = useCallback(async () => {
     try {
-      const res = await fetch('/api/history');
+      const res = await apiFetch('/api/history');
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data)) {
@@ -107,10 +109,8 @@ export const useTradingDataFetchers = ({
             ...t,
             mode: t.mode || 'PAPER_TRADING',
           }));
-          setTradeHistory(parsed);
-          if (parsed.length === 0) {
-            safeStorage.removeItem('aizabiz_persisted_trade_history_v2');
-            safeStorage.removeItem('aizabiz_persisted_trade_history_v3');
+          if (parsed.length > 0) {
+            setTradeHistory((prev) => mergeUniqueTradeHistory(prev, parsed));
           }
         }
       }
@@ -126,7 +126,7 @@ export const useTradingDataFetchers = ({
     }
 
     const work = (async () => {
-      const token = accessToken || safeStorage.getItem('upstox_daily_token') || '';
+      const token = accessToken || '';
       const headers: Record<string, string> = {};
       if (token) {
         headers['Authorization'] = `Bearer ${token}`;
@@ -135,9 +135,9 @@ export const useTradingDataFetchers = ({
       try {
         if (mode === 'PAPER_TRADING') {
           const [paperPosRes, paperOrdRes, paperHistRes] = await Promise.allSettled([
-            fetch('/api/trading/positions?mode=PAPER_TRADING'),
-            fetch('/api/trading/orders?mode=PAPER_TRADING'),
-            fetch('/api/trading/history?mode=PAPER_TRADING'),
+            apiFetch('/api/trading/positions?mode=PAPER_TRADING'),
+            apiFetch('/api/trading/orders?mode=PAPER_TRADING'),
+            apiFetch('/api/trading/history?mode=PAPER_TRADING'),
           ]);
 
           let paperPosList: Position[] = [];
@@ -173,25 +173,20 @@ export const useTradingDataFetchers = ({
             const hData = await paperHistRes.value.json();
             if (Array.isArray(hData)) {
               const parsedHistory = mapPaperHistory(hData);
-              setTradeHistory((prev) =>
-                prev.length === 0 && parsedHistory.length === 0
-                  ? prev
-                  : isSameList(prev, parsedHistory, 'closeTime')
-                    ? prev
-                    : parsedHistory,
-              );
-              if (parsedHistory.length === 0) {
-                safeStorage.removeItem('aizabiz_persisted_trade_history_v2');
-                safeStorage.removeItem('aizabiz_persisted_trade_history_v3');
+              if (parsedHistory.length > 0) {
+                setTradeHistory((prev) => {
+                  const merged = mergeUniqueTradeHistory(prev, parsedHistory);
+                  return isSameList(prev, merged, 'closeTime') ? prev : merged;
+                });
               }
             }
           }
         } else if (mode === 'UPSTOX_LIVE' || Boolean(isConnected || token)) {
           // In UPSTOX_LIVE mode, fetch real Upstox positions, order book and trade history
           const [livePosRes, liveOrdRes, liveHistRes] = await Promise.allSettled([
-            fetch('/api/market/positions', { headers }),
-            fetch('/api/market/orders', { headers }),
-            fetch('/api/trading/history?mode=UPSTOX_LIVE', { headers }),
+            apiFetch('/api/market/positions', { headers }),
+            apiFetch('/api/market/orders', { headers }),
+            apiFetch('/api/trading/history?mode=UPSTOX_LIVE', { headers }),
           ]);
 
           let livePosList: Position[] = [];

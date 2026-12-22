@@ -12,6 +12,8 @@ export interface OptionContractInput {
   currentLtp: number;
   strikeStep: number;
   indexPrefix: string;
+  isCorporateMtfBullBlocked?: boolean;
+  isCorporateMtfBearBlocked?: boolean;
 }
 
 export interface OptionContract {
@@ -34,25 +36,40 @@ export function resolveOptionContract({
   currentLtp,
   strikeStep,
   indexPrefix,
+  isCorporateMtfBullBlocked = false,
+  isCorporateMtfBearBlocked = false,
 }: OptionContractInput): OptionContract {
   const symUpper = symbol.toUpperCase();
-  const isBullish =
+  let isBullish =
     signalType === 'BUY' ||
     (signalType === 'HOLD' &&
       (isStrongTechUptrend ||
         (!isStrongTechDowntrend &&
           totalBullishConfidence > totalBearishConfidence &&
           corpScore >= -15)));
-  const optType: 'CE' | 'PE' =
-    optionMetrics && Number(optionMetrics.ltp) > 0 && optionMetrics.optionType
-      ? optionMetrics.optionType
-      : isBullish
-        ? 'CE'
-        : 'PE';
-  const defaultStrike = Math.round(currentLtp / strikeStep) * strikeStep;
-  const chosenStrike = optionMetrics?.strikePrice || defaultStrike;
 
-  let optSymbol = optionMetrics?.optionSymbol || '';
+  if (signalType === 'HOLD') {
+    if (isCorporateMtfBearBlocked && !isCorporateMtfBullBlocked) {
+      isBullish = true;
+    } else if (isCorporateMtfBullBlocked && !isCorporateMtfBearBlocked) {
+      isBullish = false;
+    }
+  }
+
+  const expectedOptType: 'CE' | 'PE' = isBullish ? 'CE' : 'PE';
+  const optType: 'CE' | 'PE' =
+    optionMetrics &&
+    Number(optionMetrics.ltp) > 0 &&
+    optionMetrics.optionType === expectedOptType
+      ? optionMetrics.optionType
+      : expectedOptType;
+  const defaultStrike = Math.round(currentLtp / strikeStep) * strikeStep;
+  const matchesDirectionSymbol =
+    !optionMetrics?.optionSymbol ||
+    optionMetrics.optionSymbol.toUpperCase().endsWith(optType);
+  const chosenStrike = matchesDirectionSymbol && optionMetrics?.strikePrice ? optionMetrics.strikePrice : defaultStrike;
+
+  let optSymbol = matchesDirectionSymbol ? optionMetrics?.optionSymbol || '' : '';
   if (
     !optSymbol &&
     (symUpper.includes('NIFTY') ||

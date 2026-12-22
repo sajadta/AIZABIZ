@@ -30,6 +30,27 @@ export const evaluateOptionTrend = ({
     isBreakingDown: false,
     isClimaxReversal: false,
   };
+  if (candles.length === 0) return result;
+
+  const c0 = candles[0]; // current 1m candle
+  const c0High = Math.max(Number(c0[2] || ltp), ltp);
+  const c0Low = Math.min(Number(c0[3] || ltp), ltp);
+  const c0Open = Number(c0[1] || ltp);
+  const c0UpperWick = c0High - Math.max(c0Open, ltp);
+  const c0Range = Math.max(0.05, c0High - c0Low);
+
+  const isShootingStarPattern =
+    c0Range >= 0.2 &&
+    c0UpperWick / c0Range >= 0.35 &&
+    (ltp < c0Open || ltp <= c0High - c0UpperWick * 0.4);
+
+  if (
+    (ltp >= buyPrice * 1.035 || (forecastedMaxPrice > 0 && ltp >= forecastedMaxPrice * 0.93)) &&
+    isShootingStarPattern
+  ) {
+    result.isClimaxReversal = true;
+  }
+
   if (candles.length < 3) return result;
 
   const recentRanges = candles
@@ -41,18 +62,12 @@ export const evaluateOptionTrend = ({
     ).toFixed(2),
   );
 
-  const c0 = candles[0]; // current 1m candle
   const c1 = candles[1]; // previous closed 1m candle
   const c2 = candles[2]; // 2m ago closed candle
   const prev1mCandleLow = Number(c1[3] || 0);
   const prev2mCandleLow = Number(c2[3] || 0);
   const c1Open = Number(c1[1] || ltp);
   const c1Close = Number(c1[4] || ltp);
-  const c0High = Math.max(Number(c0[2] || ltp), ltp);
-  const c0Low = Math.min(Number(c0[3] || ltp), ltp);
-  const c0Open = Number(c0[1] || ltp);
-  const c0UpperWick = c0High - Math.max(c0Open, ltp);
-  const c0Range = Math.max(0.05, c0High - c0Low);
 
   // Trend stays intact while price holds the previous closed bar's low (higher-low structure).
   if (prev1mCandleLow > 0 && ltp < prev1mCandleLow && ltp < c0Open) {
@@ -75,18 +90,6 @@ export const evaluateOptionTrend = ({
     ltp < Math.min(prev1mCandleLow, prev2mCandleLow)
   ) {
     result.isBreakingDown = true;
-  }
-
-  const isShootingStarPattern =
-    c0Range >= 0.2 &&
-    c0UpperWick / c0Range >= 0.35 &&
-    (ltp < c0Open || ltp <= c0High - c0UpperWick * 0.4);
-
-  if (
-    (ltp >= buyPrice * 1.035 || (forecastedMaxPrice > 0 && ltp >= forecastedMaxPrice * 0.93)) &&
-    isShootingStarPattern
-  ) {
-    result.isClimaxReversal = true;
   }
 
   return result;

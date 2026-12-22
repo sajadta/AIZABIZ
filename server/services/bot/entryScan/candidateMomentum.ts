@@ -1,9 +1,10 @@
 // Per-candidate live option momentum check: quote refresh, 1-minute candle
 // structure, dip-bounce setup, anti-churn lockout and flash-drop guard.
 import { globalLiveQuotes, optionIntradayCandleCache, recentClosedStrikes } from '../../../state';
-import { resilientFetchJson } from '../../../lib/http';
+import { resilientFetch, resilientFetchJson } from '../../../lib/http';
 import { evaluateOptionDipMomentum } from '../../../lib/optionTradeRules';
-import { STRIKE_LOCKOUT_MS } from '../antiChurn';
+import { isQuotesRateLimited, markQuotesRateLimited } from '../../marketData';
+import { STRIKE_LOCKOUT_MS, STRIKE_LOSS_LOCKOUT_MS } from '../antiChurn';
 import { evaluateOptionEntrySetup } from './optionEntrySetup';
 
 export interface CandidateMomentumParams {
@@ -27,25 +28,58 @@ export async function evaluateCandidateMomentum(
 
   let liveOptLtp = Number(globalLiveQuotes[cand.instrumentKey]?.last_price || cand.ltp);
   try {
-    const optQJson: any = await resilientFetchJson(
-      `https://api.upstox.com/v2/market-quote/ltp?instrument_key=${encodeURIComponent(cand.instrumentKey)}`,
-      {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: 'application/json',
-          'Api-Version': '2.0',
+    let qItem: any = null;
+    if (!isQuotesRateLimited()) {
+      const optQRes = await resilientFetch(
+        `https://api.upstox.com/v2/market-quote/quotes?instrument_key=${encodeURIComponent(cand.instrumentKey)}`,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/json',
+            'Api-Version': '2.0',
+          },
         },
-      },
-      1,
-      3500,
-    );
-    const qItem = optQJson?.data?.[cand.instrumentKey] || Object.values(optQJson?.data || {})[0];
-    if ((qItem as any)?.last_price > 0) {
-      liveOptLtp = Number((qItem as any).last_price);
+        0,
+        3500,
+      );
+      if (optQRes?.status === 429) {
+        markQuotesRateLimited(15000);
+      } else if (optQRes?.ok) {
+        const optQJson: any = await optQRes.json().catch(() => null);
+        qItem = optQJson?.data?.[cand.instrumentKey] || Object.values(optQJson?.data || {})[0];
+      }
+    }
+    if (!qItem) {
+      const ltpJson: any = await resilientFetchJson(
+        `https://api.upstox.com/v2/market-quote/ltp?instrument_key=${encodeURIComponent(cand.instrumentKey)}`,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/json',
+            'Api-Version': '2.0',
+          },
+        },
+        0,
+        3000,
+      );
+      qItem = ltpJson?.data?.[cand.instrumentKey] || Object.values(ltpJson?.data || {})[0];
+    }
+    if (qItem?.last_price > 0) {
+      liveOptLtp = Number(qItem.last_price);
       globalLiveQuotes[cand.instrumentKey] = {
         ...(globalLiveQuotes[cand.instrumentKey] || {}),
-        ...(qItem as any),
+        ...qItem,
       };
+    }
+    if (qItem) {
+      const totalBuy = Number(qItem.total_buy_quantity ?? 0);
+      const totalSell = Number(qItem.total_sell_quantity ?? 0);
+      if (totalBuy > 0 && totalSell > 0) {
+        cand.bidAskRatio = Number((totalBuy / totalSell).toFixed(2));
+        cand.isTopOfBookOnly = false;
+      }
+      if (Number(qItem.oi) > 0) cand.oi = Number(qItem.oi);
+      if (Number(qItem.volume) > 0) cand.volume = Number(qItem.volume);
     }
   } catch {
     // Ignored
@@ -87,10 +121,23 @@ export async function evaluateCandidateMomentum(
     }
 
     if (optRawCandles.length >= 2) {
-      // Upstox returns newest candle first at index 0
-      const c0 = optRawCandles[0]; // current 1m candle: [time, open, high, low, close, vol]
-      const c1 = optRawCandles[1]; // 1m ago
-      const c2 = optRawCandles[2] || c1; // 2m ago
+      // Upstox returns newest candle first at index 0, but /intraday/1minute often lags 1 bar
+      // behind the current live minute. When c0's bar start is >= 65s old, c0 is already closed.
+      const raw0 = optRawCandles[0];
+      const raw0Ts = raw0?.[0] ? new Date(raw0[0]).getTime() : NaN;
+      const isLaggingBar = Number.isFinite(raw0Ts) && Date.now() - raw0Ts >= 65_000;
+      const c0 = isLaggingBar
+        ? [
+            new Date(raw0Ts + 60_000).toISOString(),
+            Number(raw0[4] || liveOptLtp),
+            Math.max(Number(raw0[4] || liveOptLtp), liveOptLtp),
+            Math.min(Number(raw0[4] || liveOptLtp), liveOptLtp),
+            liveOptLtp,
+            Math.max(1, Number(raw0[5] || 1) * 0.25),
+          ]
+        : raw0;
+      const c1 = isLaggingBar ? raw0 : optRawCandles[1]; // 1m ago
+      const c2 = isLaggingBar ? optRawCandles[1] : optRawCandles[2] || c1; // 2m ago
       const optOpen0 = Number(c0[1] || liveOptLtp);
       const optHigh0 = Math.max(Number(c0[2] || liveOptLtp), liveOptLtp);
       const optLow0 = Math.min(Number(c0[3] || liveOptLtp), liveOptLtp);
@@ -162,20 +209,28 @@ export async function evaluateCandidateMomentum(
           candMomentumOk = true;
         }
       } else {
-        // STRICT ANTI-CHASE ENTRY: Never bypass spike/wick limits just because 1m green tick fired!
-        // Must satisfy genuine dip bounce, early base reversal, or controlled non-extended breakout.
-        const baseOk = setup.baseOk;
-        candMomentumOk = evaluateOptionDipMomentum({
-          liveOptLtp,
-          chainSnapshotLtp,
-          optLowestBase,
-          optOpen0,
-          optShortVwap,
-          optUpperWickRatio,
-          singleMinuteSpikePct,
-          isUnderlyingConfirming: isUnderlying1mConfirmingNow,
-          isBaseMomentumOk: baseOk,
-        });
+        // STRICT ANTI-CHASE & ANTI-LOWER-HIGH ENTRY: Never bypass spike/wick limits just because 1m green tick fired!
+        // Also reject weak lower-high bounces on normal options (>=₹85) still sitting under a heavy rejection wick.
+        const isLowerHighRejectionTrap =
+          liveOptLtp >= 85 &&
+          recentOpt3mHigh > 0 &&
+          liveOptLtp < recentOpt3mHigh * 0.985 &&
+          optUpperWickRatio > 0.25 &&
+          liveOptLtp < optHigh1;
+        const baseOk = setup.baseOk && !isLowerHighRejectionTrap;
+        candMomentumOk = isLowerHighRejectionTrap
+          ? false
+          : evaluateOptionDipMomentum({
+              liveOptLtp,
+              chainSnapshotLtp,
+              optLowestBase,
+              optOpen0,
+              optShortVwap,
+              optUpperWickRatio,
+              singleMinuteSpikePct,
+              isUnderlyingConfirming: isUnderlying1mConfirmingNow,
+              isBaseMomentumOk: baseOk,
+            });
       }
     } else if (optRawCandles.length === 1) {
       const c0 = optRawCandles[0];
@@ -197,11 +252,23 @@ export async function evaluateCandidateMomentum(
     console.error('Option 1m candle eval error:', optCandleErr);
   }
 
-  // Anti-Double-Order Guard (15-second buffer):
+  // Post-Exit Strike Lockout & Prior-Peak Exhaustion Guard:
   const recentClosed = cand.instrumentKey ? recentClosedStrikes[cand.instrumentKey] : null;
   if (recentClosed) {
     const elapsedSinceExit = Date.now() - recentClosed.exitTime;
-    if (elapsedSinceExit < STRIKE_LOCKOUT_MS) {
+    const recentWasLoss =
+      typeof recentClosed.netRealizedPnL === 'number'
+        ? recentClosed.netRealizedPnL < 0
+        : Number(recentClosed.sellPrice || 0) < Number(recentClosed.buyPrice || 0);
+    const lockoutWindow = recentWasLoss ? STRIKE_LOSS_LOCKOUT_MS : STRIKE_LOCKOUT_MS;
+    if (elapsedSinceExit < lockoutWindow) {
+      candMomentumOk = false;
+    }
+    if (
+      !recentWasLoss &&
+      Number(recentClosed.highestLTP || 0) > 0 &&
+      liveOptLtp <= Number(recentClosed.highestLTP) * 1.02
+    ) {
       candMomentumOk = false;
     }
   }

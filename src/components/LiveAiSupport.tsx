@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Bot, Send, RefreshCw, Zap } from 'lucide-react';
 import { UpstoxApiConfig } from '../types';
+import { apiFetch } from '../utils/terminalAuth';
 
 interface Message {
   id: string;
@@ -42,7 +43,7 @@ export const LiveAiSupport: React.FC<Props> = ({ apiConfig, quotesCount }) => {
     setLoading(true);
 
     try {
-      const res = await fetch('/api/gemini/chat', {
+      const res = await apiFetch('/api/gemini/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

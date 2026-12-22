@@ -2,12 +2,14 @@
 import express from "express";
 import type { Request, Response } from "express";
 import { upstoxConfig, invalidTokens, paperOrders } from "../../state";
+import { requireTerminalAuth } from "../../lib/securityLock";
+import { formatIstTimeString, toIstIsoTimestamp } from "../../lib/history/timeUtils";
 
 export function registerOrdersRoutes(app: express.Application) {
-app.get("/api/trading/orders", async (req: Request, res: Response) => {
+app.get("/api/trading/orders", requireTerminalAuth, async (req: Request, res: Response) => {
   const mode = req.query.mode;
   if (mode === "PAPER_TRADING") {
-    return res.json(paperOrders);
+    return res.json(paperOrders.filter((o: any) => !o?.mode || o.mode === "PAPER_TRADING"));
   }
   const headerToken = req.headers.authorization?.replace("Bearer ", "").trim() || "";
   const token =
@@ -38,7 +40,10 @@ app.get("/api/trading/orders", async (req: Request, res: Response) => {
             quantity: Number(o.quantity) || 1,
             price: Number(o.average_price || o.price) || 0,
             status: o.status || "COMPLETE",
-            timestamp: o.order_timestamp ? new Date(o.order_timestamp).toLocaleTimeString() : new Date().toLocaleTimeString(),
+            timestamp: o.order_timestamp
+              ? formatIstTimeString(toIstIsoTimestamp(o.order_timestamp))
+              : formatIstTimeString(),
+            time: o.order_timestamp ? toIstIsoTimestamp(o.order_timestamp) : new Date().toISOString(),
             mode: "UPSTOX_LIVE",
           })),
         );

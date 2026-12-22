@@ -1,38 +1,58 @@
-// 24x7 anti-sleep keep-alive engine for Render deployments.
+// 24x7 anti-sleep keep-alive engine for Cloud Run / Render deployments.
+export function extractOrigin(rawUrl?: string): string | null {
+  const trimmed = String(rawUrl || "").trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+export function buildWakeupTargets(
+  env: NodeJS.ProcessEnv,
+  port: number,
+): string[] {
+  const candidates = [
+    extractOrigin(env.APP_URL),
+    extractOrigin(env.PUBLIC_URL),
+    extractOrigin(env.RENDER_EXTERNAL_URL),
+    extractOrigin(env.UPSTOX_REDIRECT_URI),
+    `http://127.0.0.1:${port}`,
+  ];
+  return Array.from(new Set(candidates.filter(Boolean) as string[]));
+}
+
+export const WAKEUP_INTERVAL_MS = 3 * 60 * 1000;
+
 export function startWakeupEngine(port: number) {
-  async function executeRenderWakeupPing() {
-    const targets = Array.from(
-      new Set(
-        [
-          process.env.RENDER_EXTERNAL_URL,
-          "https://aizabiz.onrender.com",
-          process.env.UPSTOX_REDIRECT_URI || "",
-          `http://127.0.0.1:${port}`,
-        ].filter(Boolean) as string[],
-      ),
-    );
+  async function executeWakeupPing() {
+    const targets = buildWakeupTargets(process.env, port);
 
     for (const base of targets) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 8000);
       try {
-        const cleanBase = base.replace(/\/+$/, "");
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 8000);
-        await fetch(`${cleanBase}/api/ping?t=${Date.now()}`, {
+        await fetch(`${base}/api/ping?t=${Date.now()}`, {
           signal: ctrl.signal,
+          redirect: "manual",
           headers: {
-            "User-Agent": "AIZABIZ-24x7-Render-Wakeup-Engine/1.0",
+            "User-Agent": "AIZABIZ-24x7-Wakeup-Engine/2.0",
             Accept: "application/json",
             "Cache-Control": "no-cache",
           },
         });
-        clearTimeout(timer);
-      } catch (err) {
+      } catch {
         // Ignore unreachable secondary URLs quietly
+      } finally {
+        clearTimeout(timer);
       }
     }
   }
 
-  // Run initial wakeup ping 15 seconds after boot, then every 5 minutes (300,000 ms)
-  setTimeout(executeRenderWakeupPing, 15 * 1000);
-  setInterval(executeRenderWakeupPing, 5 * 60 * 1000);
+  // Run initial wakeup ping 15 seconds after boot, then every 3 minutes
+  setTimeout(executeWakeupPing, 15 * 1000);
+  setInterval(executeWakeupPing, WAKEUP_INTERVAL_MS);
 }

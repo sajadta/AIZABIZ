@@ -3,6 +3,7 @@
 import { fiveYearHistoricalRegimeCache } from '../../../state';
 import { resilientFetchJson } from '../../../lib/http';
 import { YAHOO_NSE_MAP } from '../../../data/yahooMap';
+import { getIstDateOffsetString } from '../../../lib/history/timeUtils';
 
 const CACHE_TTL_MS = 15 * 60 * 1000;
 
@@ -19,9 +20,7 @@ export async function getFiveYearRegime(
   try {
     let dayJson: any = null;
     if (token) {
-      const fiveYrsAgoDate = new Date(today.getTime() - 5 * 365 * 24 * 60 * 60 * 1000)
-        .toISOString()
-        .split('T')[0];
+      const fiveYrsAgoDate = getIstDateOffsetString(-5 * 365, today.getTime());
       const dayHistUrl = `https://api.upstox.com/v2/historical-candle/${encodeURIComponent(idx.key)}/day/${toDate}/${fiveYrsAgoDate}`;
       dayJson = await resilientFetchJson(
         dayHistUrl,
@@ -120,8 +119,8 @@ export async function getFiveYearRegime(
       }
       const historicalPatternWinRate =
         breakoutSamples > 10
-          ? Math.min(94, Math.max(76, Math.round((breakoutWins / breakoutSamples) * 100)))
-          : 86;
+          ? Math.min(92, Math.max(35, Math.round((breakoutWins / breakoutSamples) * 100)))
+          : 58;
 
       const fiveYearRegimeTrend: 'BULLISH_SECULAR' | 'BEARISH_CORRECTION' | 'RANGE_CONSOLIDATION' =
         liveLtp >= ema50Daily && ema50Daily >= ema200Daily * 0.99

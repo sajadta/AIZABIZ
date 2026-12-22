@@ -79,16 +79,14 @@ export async function selectOptionStrike(
         }
       }
       if (contractData?.data?.length > 0) {
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
+        const todayIstStr = getTodayIstDateString();
         const validExpiries = contractData.data
-          .map((c: any) => c.expiry)
-          .filter((e: any) => new Date(e).getTime() >= today.getTime())
-          .sort((a: any, b: any) => new Date(a).getTime() - new Date(b).getTime());
+          .map((c: any) => String(c.expiry || '').slice(0, 10))
+          .filter((e: string) => /^\d{4}-\d{2}-\d{2}$/.test(e) && e >= todayIstStr)
+          .sort();
         const expiryDate =
           validExpiries.length > 0 ? validExpiries[0] : contractData.data[0].expiry;
 
-        const todayIstStr = getTodayIstDateString();
         const isExpiryDay0DTE = String(expiryDate || '') === todayIstStr;
         const istNowMins =
           (new Date().getUTCHours() * 60 + new Date().getUTCMinutes() + 330) % 1440;
@@ -97,12 +95,15 @@ export async function selectOptionStrike(
         const passesExpiryChopShield = !(
           isExpiryDay0DTE &&
           isMiddayThetaChopWindow &&
-          (currentAdxVal < 20 || Number(signal?.confidenceScore || 0) < 82)
+          currentAdxVal < 20
         );
         if (!passesExpiryChopShield && signal) {
           signal.signalType = 'HOLD';
           signal.confidenceScore = Math.min(signal.confidenceScore || 55, 58);
+          signal.confidence = signal.confidenceScore;
           signal.reason = `0DTE Expiry Midday Theta Chop Guard (12:15–13:15 IST): Waiting for high-ADX (>=20) breakout (ADX: ${currentAdxVal.toFixed(1)}).`;
+          signal.rationale = signal.reason;
+          signal.rationaleMalayalam = `0DTE എക്സ്പയറി മിഡ്-ഡേ സൈഡ്‌വേസ് ഗാർഡ് (ADX ${currentAdxVal.toFixed(1)} < 20): വ്യക്തമായ ബ്രേക്ക്ഔട്ടിനായി HOLD മോഡിൽ കാത്തിരിക്കുന്നു.`;
         }
 
         const activeContractForLot =
@@ -188,9 +189,14 @@ export async function selectOptionStrike(
   }
 
   if (signal && !verifiedRealOptionStrike) {
+    const prevType = signal.signalType;
     signal.signalType = 'HOLD';
     signal.confidenceScore = Math.min(signal.confidenceScore || 50, 58);
     signal.confidence = Math.min(signal.confidence || 50, 58);
+    if (prevType === 'BUY' || prevType === 'SELL') {
+      signal.rationale = `[HOLD — Awaiting Live Option Chain] Trend setup (${prevType}) detected, but no liquid affordable live option strike passed brokerage/spread guards yet.`;
+      signal.rationaleMalayalam = `[HOLD — ഓപ്ഷൻ ചെയിൻ പരിശോധന] ട്രെൻഡ് സൂചന ലഭിച്ചെങ്കിലും ലൈവ് ഓപ്ഷൻ സ്ട്രൈക്കും ബ്രോക്കറേജ്-സ്പ്രെഡ് സുരക്ഷയും ഉറപ്പാക്കാതെ എൻട്രി എടുക്കുന്നില്ല.`;
+    }
   }
 
   // Always keep exactly 1 up-to-date signal per underlying index in botSignals so downgraded HOLD signals never leave stale BUY/SELL entries!

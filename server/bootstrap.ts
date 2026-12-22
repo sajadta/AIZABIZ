@@ -6,10 +6,13 @@ import path from "path";
 import type { Request, Response } from "express";
 import { createServer as createViteServer } from "vite";
 import { createRequire } from "module";
-import { upstoxConfig, botConfig } from "./state";
-import { loadPostgresDb } from "./services/persistence";
-import { syncTokenFromRenderWebhookBridge } from "./services/tokenSync";
-import { warmUpUpstoxTransport } from "./services/upstoxTransport";
+import { upstoxConfig, botConfig, invalidTokens } from "./state";
+import { ensureSessionSigningSecret, securityLockState } from "./lib/securityLock";
+import { saveTokenBackupToDisk } from "./lib/tokens";
+import { isUpstoxAuthFailureError } from "./utils";
+import { loadPostgresDb, savePostgresDb } from "./services/persistence";
+import { syncTokenFromRenderWebhookBridge, runScheduledMorningAutoLogin, activateDiscoveredToken } from "./services/tokenSync";
+import { warmUpUpstoxTransport, ensureProxyHealthVerified } from "./services/upstoxTransport";
 import { fetchRealNseQuotesFallback } from "./services/marketData";
 import { startBotEngine } from "./services/botEngine";
 import { wss } from "./realtime";
@@ -18,6 +21,12 @@ const _require = typeof require !== "undefined" ? require : createRequire(import
 
 export async function bootstrap(app: express.Application, port: number) {
   await loadPostgresDb().catch(() => { /* ignore */ });
+  if (!securityLockState.sessionSigningSecret || securityLockState.sessionSigningSecret.length < 32) {
+    ensureSessionSigningSecret();
+    await savePostgresDb().catch(() => { /* ignore */ });
+  } else {
+    ensureSessionSigningSecret();
+  }
   const isProd = process.env.NODE_ENV === "production" || Boolean(process.env.RENDER);
 
   let viteMw: any = null;
@@ -51,9 +60,40 @@ export async function bootstrap(app: express.Application, port: number) {
     console.log(`Upstox Live Algo Server running on http://0.0.0.0:${port}`);
     warmUpUpstoxTransport();
     fetchRealNseQuotesFallback().catch(() => {});
-    if (!upstoxConfig.accessToken) {
-      syncTokenFromRenderWebhookBridge().catch(() => {});
-    }
+    (async () => {
+      await ensureProxyHealthVerified(4500).catch(() => {});
+      if (upstoxConfig.accessToken) {
+        const ok = await activateDiscoveredToken(upstoxConfig.accessToken, "Boot Session Check").catch(() => false);
+        if (!ok) {
+          // Double-check if token was explicitly revoked by Upstox (401/UDAPI100050)
+          try {
+            const pRes = await fetch("https://api.upstox.com/v2/user/profile", {
+              headers: {
+                Authorization: `Bearer ${upstoxConfig.accessToken}`,
+                Accept: "application/json",
+                "Api-Version": "2.0",
+              },
+            });
+            const pData = await pRes.json().catch(() => null);
+            if (pData && isUpstoxAuthFailureError(pRes.status, pData)) {
+              invalidTokens.add(upstoxConfig.accessToken);
+              upstoxConfig.accessToken = "";
+              saveTokenBackupToDisk("", upstoxConfig);
+              await savePostgresDb().catch(() => {});
+            }
+          } catch {
+            /* keep existing token on transient network error */
+          }
+        }
+      }
+      if (!upstoxConfig.accessToken) {
+        await syncTokenFromRenderWebhookBridge().catch(() => {});
+      }
+      await runScheduledMorningAutoLogin().catch(() => {});
+    })();
+    setInterval(() => {
+      runScheduledMorningAutoLogin().catch(() => {});
+    }, 60000);
     startBotEngine();
   });
 

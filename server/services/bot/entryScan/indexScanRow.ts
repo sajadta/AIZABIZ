@@ -30,6 +30,19 @@ export function buildIndexScanRow(p: IndexScanRowParams): any {
   const expNetVal = Number(displayCandidate?.expectedNetProfit || 0);
   const timeframe15m = signal?.mtfConfirmation?.timeframe15m ?? 'NEUTRAL';
 
+  const symUpper = String(idx.symbol || '').toUpperCase();
+  const optPrefix = symUpper.includes('BANKEX')
+    ? 'BANKEX'
+    : symUpper.includes('SENSEX')
+      ? 'SENSEX'
+      : symUpper.includes('MID')
+        ? 'MIDCPNIFTY'
+        : symUpper.includes('FIN')
+          ? 'FINNIFTY'
+          : symUpper.includes('BANK')
+            ? 'BANKNIFTY'
+            : 'NIFTY';
+
   return {
     key: idx.key,
     symbol: idx.symbol,
@@ -44,7 +57,7 @@ export function buildIndexScanRow(p: IndexScanRowParams): any {
     corporateHeavyweightSummary,
     bestOptionSymbol:
       displayCandidate && (signal?.signalType !== 'HOLD' || isCapitalShortfallBlocked)
-        ? `${idx.symbol.split(' ')[0]} ${displayCandidate.strikePrice} ${displayCandidate.optType || ''}`.trim()
+        ? `${optPrefix} ${displayCandidate.strikePrice} ${displayCandidate.optType || ''}`.trim()
         : undefined,
     bestOptionLtp: displayCandidate?.ltp || 0,
     lotSize: displayCandidate?.lotSize || lotSizeCache[idx.key]?.lotSize || 1,

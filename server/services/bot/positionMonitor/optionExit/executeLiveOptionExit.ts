@@ -12,6 +12,8 @@ import { invalidateCachedLiveDayOrders } from '../../../../lib/upstoxHistory';
 import { placeUpstoxOrderIpv4 } from '../../../upstoxTransport';
 import { sendTelegramNotification } from '../../../notifications';
 import { savePostgresDb } from '../../../persistence';
+import { recordClosedTradeToHistory } from '../../../tradeHistoryArchive';
+import { formatIstTimeString } from '../../../../lib/history/timeUtils';
 
 export interface ExecuteLiveOptionExitParams {
   pos: any;
@@ -23,10 +25,11 @@ export interface ExecuteLiveOptionExitParams {
   finalGrossPnL: number;
   finalBrokerage: number;
   finalNetPnL: number;
+  sellReason?: string;
   recentLiveExitOrderMs: Record<string, number>;
 }
 
-export async function executeLiveOptionExit(params: ExecuteLiveOptionExitParams): Promise<void> {
+export async function executeLiveOptionExit(params: ExecuteLiveOptionExitParams): Promise<boolean> {
   const {
     pos,
     token,
@@ -37,10 +40,11 @@ export async function executeLiveOptionExit(params: ExecuteLiveOptionExitParams)
     finalGrossPnL,
     finalBrokerage,
     finalNetPnL,
+    sellReason,
     recentLiveExitOrderMs,
   } = params;
 
-  // Place sell order via Upstox API with 12-second double-sell mutex
+  // Place sell order via Upstox API with double-sell mutex
   try {
     if (exitMutexKey) recentLiveExitOrderMs[exitMutexKey] = Date.now();
     const sellRes = await placeUpstoxOrderIpv4(
@@ -93,15 +97,17 @@ export async function executeLiveOptionExit(params: ExecuteLiveOptionExitParams)
         brokerageCharges: finalBrokerage,
         netRealizedPnL: finalNetPnL,
         status: 'COMPLETE',
-        timestamp: new Date().toLocaleTimeString('en-IN'),
+        timestamp: formatIstTimeString(),
         time: new Date().toISOString(),
         mode: 'UPSTOX_LIVE',
       });
       if (paperOrders.length > 200) paperOrders.length = 200;
-      paperTradeHistory.unshift({
+      recordClosedTradeToHistory(paperTradeHistory, {
         id: pos.id || 'LIVE_' + Date.now(),
         symbol: pos.symbol,
         instrumentKey: pos.instrumentKey,
+        type: pos.type || 'BUY',
+        productType: pos.productType || 'DELIVERY',
         quantity: pos.quantity,
         buyPrice: pos.buyPrice,
         sellPrice: finalExecExitPrice,
@@ -111,14 +117,17 @@ export async function executeLiveOptionExit(params: ExecuteLiveOptionExitParams)
         brokerageCharges: finalBrokerage,
         netRealizedPnL: finalNetPnL,
         pnl: finalGrossPnL,
+        exitReason: sellReason,
+        openedAt: pos.openedAt || (pos.openedAtMs ? formatIstTimeString(pos.openedAtMs) : undefined),
+        openedAtMs: pos.openedAtMs,
         closeTime: new Date().toISOString(),
         mode: 'UPSTOX_LIVE',
         isOption: true,
       });
-      if (paperTradeHistory.length > 200) paperTradeHistory.length = 200;
       savePostgresDb().catch(() => {
         /* ignore */
       });
+      return true;
     } else {
       let errDetail = sellRes?.errors?.[0]?.message || sellRes?.message || JSON.stringify(sellRes);
       if (
@@ -126,14 +135,15 @@ export async function executeLiveOptionExit(params: ExecuteLiveOptionExitParams)
         errDetail.includes('34.96.48') ||
         errDetail.includes('UDAPI1154')
       ) {
-        const { getDetectedContainerIp } = await import('../../../upstoxTransport');
+        const { getDetectedContainerIp, FIXED_PRIMARY_IP } = await import('../../../upstoxTransport');
         const liveIpNow = await getDetectedContainerIp();
-        errDetail = `⚠️ Upstox static IP restriction: Upstox Developer Console-ൽ നിങ്ങളുടെ Static IP-കൾ (34.180.11.27${liveIpNow ? `, ${liveIpNow}` : ''}) കൃത്യമായി നൽകിയിട്ടുണ്ടെന്ന് ഉറപ്പാക്കുക. (${errDetail})`;
+        const ipHint = [FIXED_PRIMARY_IP, liveIpNow].filter(Boolean).join(', ') || 'server IP';
+        errDetail = `⚠️ Upstox static IP restriction: Upstox Developer Console-ൽ നിങ്ങളുടെ Static IP-കൾ (${ipHint}) കൃത്യമായി നൽകിയിട്ടുണ്ടെന്ന് ഉറപ്പാക്കുക. (${errDetail})`;
       }
       const exitErrText = `[UPSTOX LIVE EXIT REJECTED] Exit order for ${pos.symbol} rejected: ${errDetail}`;
       botLogs.unshift({
         id: Date.now().toString(),
-        time: new Date().toLocaleTimeString(),
+        time: formatIstTimeString(),
         message: exitErrText,
         type: 'ERROR',
       });
@@ -146,8 +156,24 @@ export async function executeLiveOptionExit(params: ExecuteLiveOptionExitParams)
       ).catch(() => {
         /* ignore */
       });
+      return false;
     }
   } catch (e: any) {
-    console.error('Error executing live exit order:', e);
+    const errMsg = e?.message || 'Network/API error while executing exit order';
+    botLogs.unshift({
+      id: Date.now().toString(),
+      time: formatIstTimeString(),
+      message: `[UPSTOX LIVE EXIT ERROR] ${pos.symbol}: ${errMsg}`,
+      type: 'ERROR',
+    });
+    if (botLogs.length > 200) botLogs.length = 200;
+    sendTelegramNotification(
+      `🔴 <b>UPSTOX LIVE EXIT FAILED</b>\n\n` +
+        `⚠️ Could not exit position: <code>${pos.symbol}</code>\n` +
+        `❌ Reason: ${errMsg}`,
+    ).catch(() => {
+      /* ignore */
+    });
+    return false;
   }
 }

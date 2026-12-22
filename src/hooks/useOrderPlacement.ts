@@ -10,8 +10,9 @@ import type {
   ProductType,
   StockQuote,
 } from '../types';
-import { safeStorage } from '../utils/storage';
 import { soundEngine } from '../utils/audioAlerts';
+import { apiFetch } from '../utils/terminalAuth';
+import { formatIstTime } from '../utils/istTime';
 
 export interface OrderDraft {
   symbol: string;
@@ -79,13 +80,13 @@ export const useOrderPlacement = ({
       if (executedPrice <= 0 && mode === 'PAPER_TRADING') return;
 
       const resolvedInstrumentKey = resolveInstrumentKey(orderData, holdings, quotes);
+      let serverHandled = false;
 
       try {
         const orderHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
-        const activeTok = accessToken || safeStorage.getItem('upstox_daily_token') || '';
-        if (activeTok) orderHeaders['Authorization'] = `Bearer ${activeTok}`;
+        if (accessToken) orderHeaders['Authorization'] = `Bearer ${accessToken}`;
 
-        const res = await fetch('/api/trading/order', {
+        const res = await apiFetch('/api/trading/order', {
           method: 'POST',
           headers: orderHeaders,
           body: JSON.stringify({
@@ -103,11 +104,11 @@ export const useOrderPlacement = ({
           }),
         });
         const data = await res.json();
-        if (!data.success) {
+        if (!res.ok || !data.success) {
           setBotLogs((prev) => [
             {
               id: Date.now().toString(),
-              timestamp: new Date().toLocaleTimeString(),
+              timestamp: formatIstTime(),
               message: `[ORDER ERROR] ${data.error || 'Order rejected'}`,
               type: 'ERROR',
             },
@@ -115,12 +116,21 @@ export const useOrderPlacement = ({
           ]);
           return;
         }
+        serverHandled = true;
         if (mode === 'UPSTOX_LIVE') {
-          fetchHoldings();
+          await fetchHoldings();
         }
-        fetchLivePositions();
+        await fetchLivePositions();
       } catch {
         if (mode === 'UPSTOX_LIVE') return;
+      }
+
+      if (serverHandled) {
+        if (soundEnabled) {
+          soundEngine.play('ORDER_FILLED');
+        }
+        setIsOrderModalOpen(false);
+        return;
       }
 
       const newOrder: Order = {
@@ -135,13 +145,15 @@ export const useOrderPlacement = ({
         price: orderData.price,
         executedPrice,
         status: 'COMPLETE',
-        timestamp: new Date().toLocaleTimeString(),
+        timestamp: formatIstTime(),
         mode,
       };
       setOrders((prev) => [newOrder, ...prev]);
 
       if (orderData.transactionType === 'SELL') {
-        const existing = positions.find((p) => p.symbol === orderData.symbol);
+        const existing = positions.find(
+          (p) => p.symbol === orderData.symbol && (p.type || 'BUY') !== 'SELL',
+        );
         if (existing) {
           squareOffPosition(existing.id);
           setIsOrderModalOpen(false);
@@ -154,6 +166,7 @@ export const useOrderPlacement = ({
         symbol: orderData.symbol,
         instrumentKey: resolvedInstrumentKey,
         productType: orderData.productType,
+        type: orderData.transactionType,
         quantity: orderData.quantity,
         buyPrice: executedPrice,
         currentLTP: executedPrice,
@@ -162,7 +175,8 @@ export const useOrderPlacement = ({
         stopLoss: orderData.stopLoss,
         target: orderData.target,
         mode,
-        openedAt: new Date().toLocaleTimeString(),
+        openedAt: formatIstTime(),
+        openedAtMs: Date.now(),
       };
       setPositions((prev) => [newPos, ...prev]);
 

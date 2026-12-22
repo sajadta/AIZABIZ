@@ -13,15 +13,17 @@ import { invalidateCachedLiveDayOrders } from '../../../lib/upstoxHistory';
 import { placeUpstoxOrderIpv4, getDetectedContainerIp } from '../../upstoxTransport';
 import { sendTelegramNotification } from '../../notifications';
 import { savePostgresDb } from '../../persistence';
+import type { SizedOptionCandidate, TrackedBotPosition } from './tradeTypes';
+import { formatIstTimeString } from '../../../lib/history/timeUtils';
 
 let lastLiveOrderPlacedAtMs = 0;
 const recentLiveStrikeOrderMs: Record<string, number> = {};
 
 export interface LiveEntryParams {
   token: string;
-  cand: any;
+  cand: SizedOptionCandidate;
   liveAvailableMargin: number;
-  activePositions: any[];
+  activePositions: TrackedBotPosition[];
 }
 
 export async function executeLiveEntry({
@@ -29,14 +31,14 @@ export async function executeLiveEntry({
   cand,
   liveAvailableMargin,
   activePositions,
-}: LiveEntryParams): Promise<void> {
+}: LiveEntryParams): Promise<boolean> {
   // Live Double-Order Guard: Never place another live order within 10s of a prior placement while Upstox settles positions & margin!
   if (
     Date.now() - lastLiveOrderPlacedAtMs < 10000 ||
     (cand.optInstrumentKey &&
       Date.now() - (recentLiveStrikeOrderMs[cand.optInstrumentKey] || 0) < 15000)
   ) {
-    return;
+    return false;
   }
   try {
     lastLiveOrderPlacedAtMs = Date.now();
@@ -82,14 +84,37 @@ export async function executeLiveEntry({
       });
       activePositions.push({
         id: 'PENDING_' + Date.now(),
+        openedAtMs: Date.now(),
         symbol: cand.optionSymbol,
         instrumentKey: cand.optInstrumentKey,
         underlyingInstrumentKey: cand.signal.underlyingInstrumentKey,
         quantity: cand.targetQuantity,
         buyPrice: cand.optionPrice,
         currentLTP: cand.optionPrice,
+        stopLoss: cand.effectiveStopLoss,
+        target: cand.effectiveTarget1,
+        target2: cand.signal.target2,
+        target3: cand.signal.target3,
+        estimatedMaxOptionPrice:
+          cand.signal.institutionalQuantAnalysis?.estimatedMaxOptionPrice ||
+          cand.signal.target2 ||
+          cand.signal.target1,
+        estimatedMinutesToTarget: cand.signal.institutionalQuantAnalysis?.estimatedMinutesToTarget,
+        entryDelta: Number(cand.bestCandidate?.delta || cand.signal?.recommendedOptionStrike?.delta || 0.48),
+        entryGamma: Number(cand.bestCandidate?.gamma || cand.signal?.recommendedOptionStrike?.gamma || 0.001),
+        entryTheta: Number(cand.bestCandidate?.theta || cand.signal?.recommendedOptionStrike?.theta || -8),
+        entryIv: Number(cand.bestCandidate?.iv || cand.signal?.recommendedOptionStrike?.iv || 15),
+        entryOi: Number(cand.bestCandidate?.oi || 0),
+        entryOiChange: Number(cand.bestCandidate?.oiChange || 0),
+        entryVolume: Number(cand.bestCandidate?.volume || 0),
+        entryBidAskRatio: Number(cand.bestCandidate?.bidAskRatio || 1),
+        entryCallWallStrike: Number(cand.bestCandidate?.callWallStrike || 0),
+        entryPutWallStrike: Number(cand.bestCandidate?.putWallStrike || 0),
+        expiryDate: cand.bestCandidate?.expiryDate || '',
         type: cand.execTransactionType,
+        optionStrategyType: cand.isOptionSellingEntry ? 'OPTION_SELLING' : 'OPTION_BUYING',
         mode: 'UPSTOX_LIVE',
+        openedAt: formatIstTimeString(),
         isOption: !cand.isEquityTrade,
       });
       paperOrders.unshift({
@@ -106,7 +131,7 @@ export async function executeLiveEntry({
         price: cand.optionPrice,
         executedPrice: cand.optionPrice,
         status: 'COMPLETE',
-        timestamp: new Date().toLocaleTimeString('en-IN'),
+        timestamp: formatIstTimeString(),
         time: new Date().toISOString(),
         mode: 'UPSTOX_LIVE',
         isOption: !cand.isEquityTrade,
@@ -121,7 +146,7 @@ export async function executeLiveEntry({
 
       botLogs.unshift({
         id: Date.now().toString(),
-        time: new Date().toLocaleTimeString(),
+        time: formatIstTimeString(),
         message: liveLogMsg,
         type: 'TRADE',
       });
@@ -142,6 +167,7 @@ export async function executeLiveEntry({
       ).catch(() => {
         /* ignore */
       });
+      return true;
     } else {
       let errDetail =
         orderJson?.errors?.[0]?.message || orderJson?.message || JSON.stringify(orderJson);
@@ -156,13 +182,22 @@ export async function executeLiveEntry({
       const liveErrText = `[UPSTOX LIVE REJECTED] Order for ${cand.optionSymbol} rejected: ${errDetail}`;
       botLogs.unshift({
         id: Date.now().toString(),
-        time: new Date().toLocaleTimeString(),
+        time: formatIstTimeString(),
         message: liveErrText,
         type: 'ERROR',
       });
       if (botLogs.length > 200) botLogs.length = 200;
+      return false;
     }
-  } catch (err: any) {
-    console.error('Error placing live auto buy order:', err);
+  } catch (err: unknown) {
+    const errMsg = err instanceof Error ? err.message : String(err || 'Network error');
+    botLogs.unshift({
+      id: Date.now().toString(),
+      time: formatIstTimeString(),
+      message: `[UPSTOX LIVE ENTRY ERROR] ${cand.optionSymbol} failed: ${errMsg}`,
+      type: 'ERROR',
+    });
+    if (botLogs.length > 200) botLogs.length = 200;
+    return false;
   }
 }

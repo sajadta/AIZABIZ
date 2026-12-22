@@ -93,8 +93,7 @@ export function evaluateOptionEntrySetup(p: OptionEntrySetupParams): OptionEntry
     (liveOptLtp >= optClose2 * 0.985 || liveOptLtp >= optClose1 * 0.99) &&
     liveOptLtp >= optShortVwap * 0.99 &&
     liveOptLtp <= optShortVwap * dynMaxVwapMult &&
-    optClosePos >= 0.35 &&
-    optClosePos <= dynMaxClosePos &&
+    optClosePos >= 0.45 &&
     optUpperWickRatio <= dynMaxCleanWick &&
     singleMinuteSpikePct <= dynMaxSpikePct &&
     singleMinuteSpikePct >= -1.5;

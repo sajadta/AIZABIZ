@@ -22,9 +22,7 @@ export const AppIpWhitelistNotice: React.FC<AppIpWhitelistNoticeProps> = ({
   setIsApiModalOpen,
   serverSecondaryIp,
 }) => {
-  const ipListStr = Array.from(
-    new Set(['34.180.11.27', '34.34.254.178', ...(serverSecondaryIp ? [serverSecondaryIp] : [])]),
-  ).join(', ');
+  const ipListStr = serverSecondaryIp || 'container outbound IP';
   return (
     <>
       {/* Upstox Static IP Whitelist Notice (Only if an old IP rejection log is present) */}

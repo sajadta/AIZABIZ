@@ -6,14 +6,28 @@ import { pairLiveDayOrders, getCachedHistoricalUpstoxTrades } from "../../lib/up
 import { isDeliverySoldHoldingPosition } from "../../lib/portfolioNormalize";
 
 import { fetchLiveUpstoxCharges } from "../../lib/charges";
+import { calculateTradeCharges } from "../../../src/utils/indicators";
+import {
+  loadTradeHistoryArchive,
+  mergeUniqueTradeHistory,
+  MAX_ARCHIVED_TRADES,
+} from "../../services/tradeHistoryArchive";
+import {
+  filterPaperTradeHistory,
+  mergeLiveTradesWithArchive,
+} from "../../lib/history/mergeLiveHistory";
+import { requireTerminalAuth } from "../../lib/securityLock";
 
 export function registerTradeHistoryRoutes(app: express.Application) {
   let cachedUpstoxLiveHistory: { timestamp: number; list: any[] } = { timestamp: 0, list: [] };
 
-  app.get("/api/trading/history", async (req: Request, res: Response) => {
+  app.get("/api/trading/history", requireTerminalAuth, async (req: Request, res: Response) => {
     const mode = req.query.mode;
+    const archiveTrades = loadTradeHistoryArchive();
     if (mode === "PAPER_TRADING") {
-      return res.json(paperTradeHistory);
+      const paperOnlyMem = filterPaperTradeHistory(paperTradeHistory);
+      const paperOnlyArch = filterPaperTradeHistory(archiveTrades);
+      return res.json(mergeUniqueTradeHistory(paperOnlyMem, paperOnlyArch, MAX_ARCHIVED_TRADES));
     }
 
     const forceRefresh = req.query.refresh === "1";
@@ -23,10 +37,19 @@ export function registerTradeHistoryRoutes(app: express.Application) {
       return res.json(cachedUpstoxLiveHistory.list);
     }
 
+    const archivedLivePool = mergeUniqueTradeHistory(
+      paperTradeHistory.filter((t: any) => t?.mode === "UPSTOX_LIVE"),
+      archiveTrades.filter((t: any) => t?.mode === "UPSTOX_LIVE"),
+      MAX_ARCHIVED_TRADES,
+    );
+
     const token =
       req.headers.authorization?.replace("Bearer ", "") ||
       upstoxConfig.accessToken;
-    if (!token) return res.json(cachedUpstoxLiveHistory.list || []);
+    if (!token) {
+      const offlineLive = mergeLiveTradesWithArchive([], archivedLivePool);
+      return res.json(cachedUpstoxLiveHistory.list.length > 0 ? cachedUpstoxLiveHistory.list : offlineLive);
+    }
 
     try {
       const [ordRes, historicalTrades] = await Promise.all([
@@ -84,28 +107,57 @@ export function registerTradeHistoryRoutes(app: express.Application) {
         if (posJson?.status === "success" && Array.isArray(posJson.data)) {
           todayTrades = posJson.data
             .filter((p: any) => !isDeliverySoldHoldingPosition(p) && (Number(p.quantity || 0) === 0 || Number(p.net_quantity || 0) === 0))
-            .map((p: any) => ({
-              id: `POS_CLOSED_${p.trading_symbol || p.instrument_token}`,
-              symbol: p.trading_symbol || p.instrument_token,
-              instrumentKey: p.instrument_token,
-              productType: p.product === "I" ? "INTRADAY" : "DELIVERY",
-              quantity: Math.abs(p.buy_quantity || p.sell_quantity || 0),
-              buyPrice: p.buy_amount / (p.buy_quantity || 1),
-              sellPrice: p.sell_amount / (p.sell_quantity || 1),
-              realizedPnL: Number(p.realised || p.pnl || p.m2m || 0),
-              closeTime: new Date().toISOString(),
-              openedAtMs: Date.now(),
-              mode: "UPSTOX_LIVE",
-            }));
+            .map((p: any) => {
+              const buyQty = Number(p.buy_quantity || 0);
+              const sellQty = Number(p.sell_quantity || 0);
+              const qty = Math.max(1, Math.abs(buyQty || sellQty || 1));
+              const buyPrice = buyQty > 0 ? Number(p.buy_amount || 0) / buyQty : 0;
+              const sellPrice = sellQty > 0 ? Number(p.sell_amount || 0) / sellQty : 0;
+              const realizedPnL = Number(p.realised || p.pnl || p.m2m || 0);
+              const sym = String(p.trading_symbol || p.instrument_token || "");
+              const instKey = String(p.instrument_token || "");
+              const isOpt = /\b(CE|PE)\b/i.test(sym) || instKey.includes("FO|");
+              const isShort = Number(p.overnight_sell_quantity || 0) > Number(p.overnight_buy_quantity || 0);
+              const brokerageCharges =
+                buyPrice > 0 && sellPrice > 0
+                  ? calculateTradeCharges(
+                      isShort ? sellPrice : buyPrice,
+                      qty,
+                      isOpt,
+                      isShort ? buyPrice : sellPrice,
+                      instKey || sym,
+                    ).roundTripCharges
+                  : 0;
+              return {
+                id: `POS_CLOSED_${p.trading_symbol || p.instrument_token}`,
+                symbol: sym,
+                instrumentKey: instKey,
+                productType: p.product === "I" ? "INTRADAY" : "DELIVERY",
+                type: isShort ? "SELL" : "BUY",
+                quantity: qty,
+                buyPrice,
+                sellPrice,
+                realizedPnL,
+                brokerageCharges,
+                netRealizedPnL: Number((realizedPnL - brokerageCharges).toFixed(2)),
+                closeTime: new Date().toISOString(),
+                openedAtMs: Date.now(),
+                mode: "UPSTOX_LIVE",
+              };
+            });
         }
       }
 
-      const combined = [...todayTrades, ...historicalTrades];
+      const combined = mergeLiveTradesWithArchive(
+        [...todayTrades, ...historicalTrades],
+        archivedLivePool,
+      );
       cachedUpstoxLiveHistory = { timestamp: Date.now(), list: combined };
       return res.json(combined);
     } catch {
       /* ignore */
     }
-    return res.json(cachedUpstoxLiveHistory.list || []);
+    const fallbackLive = mergeLiveTradesWithArchive([], archivedLivePool);
+    return res.json(cachedUpstoxLiveHistory.list.length > 0 ? cachedUpstoxLiveHistory.list : fallbackLive);
   });
 }

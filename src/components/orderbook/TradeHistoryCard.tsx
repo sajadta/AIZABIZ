@@ -2,6 +2,7 @@ import React from 'react';
 import { CheckCheck, Calendar, Clock, BarChart2, TrendingUp } from 'lucide-react';
 import { formatTradeDateTime, getTradeDuration, translateExitReason } from './tradeUtils';
 import { calculateTradeCharges } from '../../utils/indicators';
+import { formatIstDateLabel, formatIstTime } from '../../utils/istTime';
 import type { Position, Language } from '../../types';
 import type { ViewChartFn } from './types';
 
@@ -16,6 +17,10 @@ export const TradeHistoryCard: React.FC<TradeHistoryCardProps> = ({
   language,
   onViewChart,
 }) => {
+  const isShort = pos.type === 'SELL';
+  const buyPx = Number(pos.buyPrice || 0);
+  const sellPx = Number(pos.sellPrice || pos.currentLTP || buyPx);
+  const qty = Math.max(1, Number(pos.quantity || 1));
   const gross = pos.realizedPnL || 0;
   const isOpt = Boolean(
     pos.isOption ||
@@ -26,10 +31,11 @@ export const TradeHistoryCard: React.FC<TradeHistoryCardProps> = ({
     Number(pos.brokerageCharges) > 0
       ? Number(pos.brokerageCharges)
       : calculateTradeCharges(
-          Number(pos.buyPrice || 0),
-          Math.max(1, Number(pos.quantity || 1)),
+          isShort ? sellPx : buyPx,
+          qty,
           isOpt,
-          Number(pos.sellPrice || pos.currentLTP || pos.buyPrice || 0),
+          isShort ? buyPx : sellPx,
+          pos.instrumentKey || pos.symbol,
         ).roundTripCharges;
   const net = gross - estCharges;
   const entryDt = formatTradeDateTime(pos.openedAtMs || pos.openedAt, language);
@@ -37,17 +43,19 @@ export const TradeHistoryCard: React.FC<TradeHistoryCardProps> = ({
   const tradeDateLabel =
     entryDt.dateStr ||
     exitDt.dateStr ||
-    (pos.closeTime ? new Date(pos.closeTime).toLocaleDateString('en-IN') : 'Trade Session');
+    (pos.closeTime ? formatIstDateLabel(pos.closeTime, language) : '') ||
+    'Trade Session';
   const duration = getTradeDuration(pos.openedAtMs || pos.openedAt, pos.closeTime, language);
   const exitReason = translateExitReason(pos.exitReason, language, net, gross);
-  const buyPx = Number(pos.buyPrice || 0);
-  const sellPx = Number(pos.sellPrice || pos.currentLTP || buyPx);
-  const qty = Math.max(1, Number(pos.quantity || 1));
   const investedValue = buyPx * qty;
   const returnedValue = sellPx * qty;
-  const peakPrice = Number(pos.highestLTP || Math.max(buyPx, sellPx));
+  const peakPrice = Number(pos.highestLTP || (isShort ? Math.min(buyPx, sellPx) : Math.max(buyPx, sellPx)));
   const peakProfit =
-    pos.highestPnl !== undefined ? Number(pos.highestPnl) : Math.max(0, (peakPrice - buyPx) * qty);
+    pos.highestPnl !== undefined
+      ? Number(pos.highestPnl)
+      : isShort
+        ? Math.max(0, (buyPx - Math.min(buyPx, sellPx)) * qty)
+        : Math.max(0, (peakPrice - buyPx) * qty);
   return (
     <div
       key={pos.id}
@@ -118,15 +126,21 @@ export const TradeHistoryCard: React.FC<TradeHistoryCardProps> = ({
           )}
         </div>
       </div>
-      {/* Two Side-by-Side Panels: Entry/Buy on Left & Exit/Sell on Right (വാങ്ങിയതും വിറ്റതും ഒന്നിച്ച്) */}
+      {/* Two Side-by-Side Panels: Entry on Left & Exit on Right (വാങ്ങിയതും വിറ്റതും ഒന്നിച്ച്) */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 z-10">
-        {/* 1. ENTRY / BUY SIDE (വാങ്ങിയത്) */}
+        {/* 1. ENTRY SIDE */}
         <div className="p-3.5 rounded-xl bg-emerald-950/20 border border-emerald-500/30 flex flex-col gap-2.5">
           <div className="flex items-center justify-between border-b border-emerald-500/20 pb-1.5">
             <div className="flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
               <span className="text-xs font-black text-emerald-300 uppercase tracking-wide">
-                {language === 'ml' ? '1. വാങ്ങിയത് (ENTRY / BUY)' : '1. Bought (Entry)'}
+                {language === 'ml'
+                  ? isShort
+                    ? '1. വിറ്റത് (ENTRY / SELL)'
+                    : '1. വാങ്ങിയത് (ENTRY / BUY)'
+                  : isShort
+                    ? '1. Sold Short (Entry)'
+                    : '1. Bought (Entry)'}
               </span>
             </div>
             <span className="text-[10px] font-mono font-bold text-emerald-300 bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-800/60">
@@ -136,7 +150,13 @@ export const TradeHistoryCard: React.FC<TradeHistoryCardProps> = ({
           <div className="grid grid-cols-2 gap-2 text-xs font-mono">
             <div>
               <span className="text-[10px] text-slate-400 block font-sans">
-                {language === 'ml' ? 'വാങ്ങിയ തീയതി & സമയം' : 'Buy Date & Time'}
+                {language === 'ml'
+                  ? isShort
+                    ? 'വിറ്റ തീയതി & സമയം'
+                    : 'വാങ്ങിയ തീയതി & സമയം'
+                  : isShort
+                    ? 'Entry Date & Time'
+                    : 'Buy Date & Time'}
               </span>
               <span className="text-slate-200 font-bold text-[11px] block mt-0.5">
                 {entryDt.fullStr || entryDt.timeStr || pos.openedAt || '—'}
@@ -144,7 +164,13 @@ export const TradeHistoryCard: React.FC<TradeHistoryCardProps> = ({
             </div>
             <div>
               <span className="text-[10px] text-slate-400 block font-sans">
-                {language === 'ml' ? 'വാങ്ങിയ പ്രീമിയം വില' : 'Buy Price'}
+                {language === 'ml'
+                  ? isShort
+                    ? 'വിറ്റ പ്രീമിയം വില'
+                    : 'വാങ്ങിയ പ്രീമിയം വില'
+                  : isShort
+                    ? 'Short Entry Price'
+                    : 'Buy Price'}
               </span>
               <span className="text-emerald-300 font-black text-sm block mt-0.5">
                 ₹{buyPx.toFixed(2)}
@@ -152,7 +178,13 @@ export const TradeHistoryCard: React.FC<TradeHistoryCardProps> = ({
             </div>
             <div className="col-span-2 pt-1.5 border-t border-emerald-500/10 flex items-center justify-between text-[11px]">
               <span className="text-slate-400 font-sans">
-                {language === 'ml' ? 'ആകെ മുതൽമുടക്ക് (Invested Value):' : 'Invested Value:'}
+                {language === 'ml'
+                  ? isShort
+                    ? 'വിറ്റു കിട്ടിയ പ്രീമിയം (Short Credit):'
+                    : 'ആകെ മുതൽമുടക്ക് (Invested Value):'
+                  : isShort
+                    ? 'Entry Credit Value:'
+                    : 'Invested Value:'}
               </span>
               <span className="text-white font-bold">
                 ₹{investedValue.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
@@ -160,13 +192,19 @@ export const TradeHistoryCard: React.FC<TradeHistoryCardProps> = ({
             </div>
           </div>
         </div>
-        {/* 2. EXIT / SELL SIDE (വിറ്റത്) */}
+        {/* 2. EXIT SIDE */}
         <div className="p-3.5 rounded-xl bg-rose-950/20 border border-rose-500/30 flex flex-col gap-2.5">
           <div className="flex items-center justify-between border-b border-rose-500/20 pb-1.5">
             <div className="flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-rose-400"></span>
               <span className="text-xs font-black text-rose-300 uppercase tracking-wide">
-                {language === 'ml' ? '2. വിറ്റത് (EXIT / SELL)' : '2. Sold (Exit)'}
+                {language === 'ml'
+                  ? isShort
+                    ? '2. തിരിച്ചു വാങ്ങിയത് (EXIT / BUY)'
+                    : '2. വിറ്റത് (EXIT / SELL)'
+                  : isShort
+                    ? '2. Bought Back (Exit)'
+                    : '2. Sold (Exit)'}
               </span>
             </div>
             <span className="text-[10px] font-mono font-bold text-rose-300 bg-rose-950/60 px-2 py-0.5 rounded border border-rose-800/60">
@@ -176,17 +214,25 @@ export const TradeHistoryCard: React.FC<TradeHistoryCardProps> = ({
           <div className="grid grid-cols-2 gap-2 text-xs font-mono">
             <div>
               <span className="text-[10px] text-slate-400 block font-sans">
-                {language === 'ml' ? 'വിറ്റ തീയതി & സമയം' : 'Exit Date & Time'}
+                {language === 'ml'
+                  ? isShort
+                    ? 'തിരിച്ചു വാങ്ങിയ തീയതി & സമയം'
+                    : 'വിറ്റ തീയതി & സമയം'
+                  : 'Exit Date & Time'}
               </span>
               <span className="text-slate-200 font-bold text-[11px] block mt-0.5">
                 {exitDt.fullStr ||
                   exitDt.timeStr ||
-                  (pos.closeTime ? new Date(pos.closeTime).toLocaleTimeString('en-IN') : '—')}
+                  (pos.closeTime ? formatIstTime(pos.closeTime) : '—')}
               </span>
             </div>
             <div>
               <span className="text-[10px] text-slate-400 block font-sans">
-                {language === 'ml' ? 'വിറ്റ പ്രീമിയം വില' : 'Exit Price'}
+                {language === 'ml'
+                  ? isShort
+                    ? 'തിരിച്ചു വാങ്ങിയ പ്രീമിയം വില'
+                    : 'വിറ്റ പ്രീമിയം വില'
+                  : 'Exit Price'}
               </span>
               <span className="text-rose-300 font-black text-sm block mt-0.5">
                 ₹{sellPx.toFixed(2)}
@@ -194,7 +240,13 @@ export const TradeHistoryCard: React.FC<TradeHistoryCardProps> = ({
             </div>
             <div className="col-span-2 pt-1.5 border-t border-rose-500/10 flex items-center justify-between text-[11px]">
               <span className="text-slate-400 font-sans">
-                {language === 'ml' ? 'തിരിച്ചുകിട്ടിയ തുക (Returned Value):' : 'Returned Value:'}
+                {language === 'ml'
+                  ? isShort
+                    ? 'തിരിച്ചു വാങ്ങിയ തുക (Buyback Value):'
+                    : 'തിരിച്ചുകിട്ടിയ തുക (Returned Value):'
+                  : isShort
+                    ? 'Exit Buyback Value:'
+                    : 'Returned Value:'}
               </span>
               <span className="text-white font-bold">
                 ₹{returnedValue.toLocaleString('en-IN', { maximumFractionDigits: 2 })}

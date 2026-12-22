@@ -3,7 +3,10 @@
 import { botConfig } from '../../../state';
 import { calculateTradeCharges } from '../../../../src/utils/indicators';
 import { lotSizeCache } from '../../../lib/instruments';
-import { getCapitalTierOptionConstraints } from '../../../lib/optionTradeRules';
+import {
+  getCapitalTierOptionConstraints,
+  resolveEffectiveOptionExecution,
+} from '../../../lib/optionTradeRules';
 import { isChainStrikeCoolingDown } from './chainStrikeGuard';
 import { computeChainOiMetrics } from './chainMetrics';
 import { evaluateStrikeEconomics } from './strikeEconomics';
@@ -69,12 +72,24 @@ export async function evaluateChainCandidates(
 
   const rawSigType = signal?.signalType || 'HOLD';
   const isBullish =
-    rawSigType === 'BUY' ||
-    (String(rawSigType) === 'HOLD' &&
-      (signal?.recommendedOptionStrike?.optionType === 'CE' ||
-        (!signal?.rationale?.includes('Bearish') &&
-          (signal?.rationale?.includes('Bullish') || (signal?.confidenceScore || 50) >= 50))));
-  const isOptionSellingMode = botConfig.optionStrategyMode === 'OPTION_SELLING';
+    rawSigType === 'BUY'
+      ? true
+      : rawSigType === 'SELL'
+        ? false
+        : signal?.recommendedOptionStrike?.optionType === 'CE'
+          ? true
+          : signal?.recommendedOptionStrike?.optionType === 'PE'
+            ? false
+            : Boolean(
+                signal?.rationale?.includes('Bullish') && !signal?.rationale?.includes('Bearish'),
+              );
+  const strategyExec = resolveEffectiveOptionExecution({
+    optionStrategyMode: botConfig.optionStrategyMode,
+    marketRegimeMode: signal?.institutionalQuantAnalysis?.marketRegimeMode,
+    effectiveCapital,
+    adxValue: Number(signal?.indicators?.adx?.value ?? 20),
+  });
+  const isOptionSellingMode = strategyExec.isOptionSellingMode;
   // For Option Buying: Bullish -> Buy CE, Bearish -> Buy PE.
   // For Option Selling (Credit): Bullish -> Short PE (collect decaying Put premium), Bearish -> Short CE (collect decaying Call premium).
   const optType: 'CE' | 'PE' = isOptionSellingMode
@@ -115,11 +130,11 @@ export async function evaluateChainCandidates(
     .slice(0, 12);
 
   // Capital-Adaptive Institutional Selection:
-  // Supports Standard (> ₹3,500), Compact (₹1,200–₹3,500 e.g. ₹2,000 Paper), AND Micro (₹350–₹1,200 e.g. ₹781.45 Live)
+  // Always keep compactCapCeiling <= effectiveCapital when balance > 0 so accounts in ₹6,501–₹14,999
+  // never shortlist ₹15k strikes that later fail sizeOptionEntry.
   const isSmallCapitalAccount = effectiveCapital > 0 && effectiveCapital <= 6500;
-  const compactCapCeiling = isSmallCapitalAccount
-    ? effectiveCapital
-    : Math.min(Math.max(effectiveCapital, 15000), 25000);
+  const compactCapCeiling =
+    effectiveCapital > 0 ? Math.min(effectiveCapital, 25000) : 25000;
   const isBseIndex =
     idxKey.includes('BSE_INDEX') || idx.symbol.includes('SENSEX') || idx.symbol.includes('BANKEX');
   const isSecondaryIdx =
@@ -130,7 +145,7 @@ export async function evaluateChainCandidates(
     if (cashCap <= 0 || ltpVal <= 0) return 0;
     let maxLotsFit = 0;
     for (let l = 1; l <= 3; l++) {
-      const c = calculateTradeCharges(ltpVal, lotSzVal * l, true, ltpVal * 1.4);
+      const c = calculateTradeCharges(ltpVal, lotSzVal * l, true, ltpVal * 1.4, idxKey);
       if (c.tradeValue + c.buyCharges + 3 <= cashCap) maxLotsFit = l;
       else break;
     }
@@ -148,6 +163,11 @@ export async function evaluateChainCandidates(
     isSecondaryIdx,
     signal,
     isBullish,
+    isOptionSellingMode,
+    exchangeOrSymbol: idxKey,
+    callWallStrike,
+    putWallStrike,
+    expiryDate,
     calcEntryAffordableLots,
   });
 
@@ -194,11 +214,24 @@ export async function evaluateChainCandidates(
 
     // Smart Anti-Churn & High-Profit Re-entry Guard:
     // 1. Enforce max entries per strike today so one contract isn't churned endlessly.
-    // 2. After a NET LOSS on a strike (incl. brokerage), lock that specific losing strike for 15 minutes
-    //    while still allowing other qualified strikes immediately after 30s.
+    // 2. Lock a strike for 45 min after profit (and block lower-high re-entries <= peak * 1.02),
+    //    and lock losing strikes for 60 min (max 1/day).
+    const idxPrefix = idx.symbol.includes('BANKEX')
+      ? 'BANKEX'
+      : idx.symbol.includes('SENSEX')
+        ? 'SENSEX'
+        : idx.symbol.includes('MID')
+          ? 'MIDCPNIFTY'
+          : idx.symbol.includes('FIN')
+            ? 'FINNIFTY'
+            : idx.symbol.includes('BANK')
+              ? 'BANKNIFTY'
+              : 'NIFTY';
     if (
       isChainStrikeCoolingDown({
         instrumentKey: optObj?.instrument_key,
+        optionSymbol: `${idxPrefix} ${row.strike_price} ${optType}`,
+        liveOptLtp: ltp,
         activeSessionTrades,
       })
     ) {
@@ -226,11 +259,15 @@ export async function evaluateChainCandidates(
       effectiveCapital,
       tierCfg,
       isSmallCapitalAccount,
+      isOptionSellingMode,
+      exchangeOrSymbol: idxKey,
       signal,
       cheapestSkippedStrikeForCap,
     });
     cheapestSkippedStrikeForCap = economics.cheapestSkippedStrikeForCap;
     if (economics.skip) continue;
+    economics.candidate.isTopOfBookOnly = true;
+    economics.candidate.bidAskSpreadPct = bidAskSpreadPct;
     scoredCandidates.push(economics.candidate);
   }
 
@@ -270,6 +307,9 @@ export async function evaluateChainCandidates(
     bestCandidate = verified.bestCandidate;
     signal = verified.signal;
     verifiedRealOptionStrike = verified.verifiedRealOptionStrike;
+    if (bestCandidate) {
+      topOptionCandidateForIndex = bestCandidate;
+    }
   }
 
   return {

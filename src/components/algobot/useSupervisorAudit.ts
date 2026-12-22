@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { BotConfig, Language } from '../../types';
 import { errorMessage } from '../../utils/errors';
 import type { SupervisorAudit } from './types';
+import { apiFetch } from '../../utils/terminalAuth';
 
 type SupervisorTab = 'AI_SUPERVISOR' | string;
 
@@ -29,7 +30,7 @@ export function useSupervisorAudit({ activeTab, botConfig, language }: UseSuperv
     if (supervisorInFlightRef.current) return;
     supervisorInFlightRef.current = true;
     try {
-      const res = await fetch('/api/bot/supervisor-audit', { signal });
+      const res = await apiFetch('/api/bot/supervisor-audit', { signal });
       if (res.ok) {
         const data = (await res.json()) as SupervisorAudit;
         setSupervisorAudit(data);
@@ -44,7 +45,7 @@ export function useSupervisorAudit({ activeTab, botConfig, language }: UseSuperv
   const handleRunDeepAiSupervisorScan = async () => {
     setDeepAiScanning(true);
     try {
-      const res = await fetch('/api/bot/supervisor-ai-deep-scan', {
+      const res = await apiFetch('/api/bot/supervisor-ai-deep-scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ question: supervisorQuestion }),
@@ -96,7 +97,7 @@ export function useSupervisorAudit({ activeTab, botConfig, language }: UseSuperv
     setTestAlertSending(true);
     setTestAlertResult(null);
     try {
-      const res = await fetch('/api/telegram/test-alert', {
+      const res = await apiFetch('/api/telegram/test-alert', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

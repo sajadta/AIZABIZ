@@ -7,9 +7,17 @@ export interface TradeForensicsParams {
   maxCapitalPerTrade: number;
 }
 
+export function isSyntheticTestTrade(tr: any): boolean {
+  const reason = String(tr?.exitReason || '').toUpperCase();
+  const id = String(tr?.id || '').toUpperCase();
+  return reason.includes('[TEST EXIT]') || reason.includes('TEST_EXIT') || id.startsWith('TEST_');
+}
+
 export function buildTradeForensics({ historyList, maxCapitalPerTrade }: TradeForensicsParams) {
   const todayIst = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-  const totalTrades = historyList.length;
+  const realHistoryList = (historyList || []).filter((tr) => !isSyntheticTestTrade(tr));
+  const excludedTestTradesCount = (historyList || []).length - realHistoryList.length;
+  const totalTrades = realHistoryList.length;
   let winCount = 0;
   let lossCount = 0;
   let grossPnLTotal = 0;
@@ -31,8 +39,8 @@ export function buildTradeForensics({ historyList, maxCapitalPerTrade }: TradeFo
   let todayBrokerageEst = 0;
   let todayNetPnL = 0;
 
-  // Compute stats across ALL trades in history
-  for (const tr of historyList) {
+  // Compute stats across REAL trades only (excluding synthetic [TEST EXIT] rows)
+  for (const tr of realHistoryList) {
     const qty = Number(tr.quantity || 1);
     const buyPx = Number(tr.buyPrice || 0);
     const sellPx = Number(tr.sellPrice || tr.currentLTP || buyPx);
@@ -46,7 +54,13 @@ export function buildTradeForensics({ historyList, maxCapitalPerTrade }: TradeFo
     const brok =
       Number(tr.brokerageCharges) > 0
         ? Number(tr.brokerageCharges)
-        : calculateTradeCharges(buyPx, qty, true, sellPx).roundTripCharges;
+        : calculateTradeCharges(
+            isShortTrade ? sellPx : buyPx,
+            qty,
+            Boolean(tr.isOption ?? true),
+            isShortTrade ? buyPx : sellPx,
+            tr.instrumentKey || tr.symbol,
+          ).roundTripCharges;
     const net = Number((gross - brok).toFixed(2));
     const peakLtp = isShortTrade
       ? Number(tr.lowestLTP || Math.min(buyPx, sellPx))
@@ -84,24 +98,8 @@ export function buildTradeForensics({ historyList, maxCapitalPerTrade }: TradeFo
     }
   }
 
-  const chronologicalHistory = [...historyList].reverse();
+  const chronologicalHistory = [...realHistoryList].reverse();
   for (const tr of chronologicalHistory) {
-    const qty = Number(tr.quantity || 1);
-    const buyPx = Number(tr.buyPrice || 0);
-    const sellPx = Number(tr.sellPrice || tr.currentLTP || buyPx);
-    const gross = Number(tr.realizedPnL ?? (sellPx - buyPx) * qty);
-    const brok =
-      Number(tr.brokerageCharges) > 0
-        ? Number(tr.brokerageCharges)
-        : calculateTradeCharges(buyPx, qty, true, sellPx).roundTripCharges;
-    const net = gross - brok;
-    runningNetEquity += net;
-    if (runningNetEquity > peakNetEquity) peakNetEquity = runningNetEquity;
-    const dd = peakNetEquity - runningNetEquity;
-    if (dd > maxDrawdownRs) maxDrawdownRs = dd;
-  }
-
-  const tradeDiagnostics = historyList.slice(0, 15).map((tr: any) => {
     const qty = Number(tr.quantity || 1);
     const buyPx = Number(tr.buyPrice || 0);
     const sellPx = Number(tr.sellPrice || tr.currentLTP || buyPx);
@@ -115,7 +113,41 @@ export function buildTradeForensics({ historyList, maxCapitalPerTrade }: TradeFo
     const brok =
       Number(tr.brokerageCharges) > 0
         ? Number(tr.brokerageCharges)
-        : calculateTradeCharges(buyPx, qty, true, sellPx).roundTripCharges;
+        : calculateTradeCharges(
+            isShortTrade ? sellPx : buyPx,
+            qty,
+            Boolean(tr.isOption ?? true),
+            isShortTrade ? buyPx : sellPx,
+            tr.instrumentKey || tr.symbol,
+          ).roundTripCharges;
+    const net = gross - brok;
+    runningNetEquity += net;
+    if (runningNetEquity > peakNetEquity) peakNetEquity = runningNetEquity;
+    const dd = peakNetEquity - runningNetEquity;
+    if (dd > maxDrawdownRs) maxDrawdownRs = dd;
+  }
+
+  const tradeDiagnostics = realHistoryList.slice(0, 15).map((tr: any) => {
+    const qty = Number(tr.quantity || 1);
+    const buyPx = Number(tr.buyPrice || 0);
+    const sellPx = Number(tr.sellPrice || tr.currentLTP || buyPx);
+    const isShortTrade =
+      tr.type === 'SELL' ||
+      tr.transactionType === 'SELL' ||
+      tr.optionStrategyType === 'OPTION_SELLING';
+    const gross = Number(
+      tr.realizedPnL ?? (isShortTrade ? (buyPx - sellPx) * qty : (sellPx - buyPx) * qty),
+    );
+    const brok =
+      Number(tr.brokerageCharges) > 0
+        ? Number(tr.brokerageCharges)
+        : calculateTradeCharges(
+            isShortTrade ? sellPx : buyPx,
+            qty,
+            Boolean(tr.isOption ?? true),
+            isShortTrade ? buyPx : sellPx,
+            tr.instrumentKey || tr.symbol,
+          ).roundTripCharges;
     const net = Number((gross - brok).toFixed(2));
     const peakLtp = isShortTrade
       ? Number(tr.lowestLTP || Math.min(buyPx, sellPx))
@@ -202,5 +234,6 @@ export function buildTradeForensics({ historyList, maxCapitalPerTrade }: TradeFo
     brokerageToGrossRatioPct,
     riskRewardRatio,
     maxDrawdownPct,
+    excludedTestTradesCount,
   };
 }

@@ -7,6 +7,7 @@ import { PerformanceSummaryCards } from './performance/PerformanceSummaryCards';
 import { LowCapitalRoiCard } from './performance/LowCapitalRoiCard';
 import { PerformanceKpiCards } from './performance/PerformanceKpiCards';
 import { PerformanceInsightsBar } from './performance/PerformanceInsightsBar';
+import { getTodayIstDateString } from '../utils/istTime';
 
 interface PerformanceOverviewCardProps {
   tradeHistory: Position[];
@@ -27,10 +28,7 @@ export const PerformanceOverviewCard: React.FC<PerformanceOverviewCardProps> = (
 
   // Compute metrics helper
   // Filter Today's trades (IST based on when the trade was opened/taken)
-  const todayIst = useMemo(
-    () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }),
-    [],
-  );
+  const todayIst = useMemo(() => getTodayIstDateString(), []);
 
   const todayTrades = useMemo(() => {
     return closedTradesOnly.filter((t) => getTradeSessionDate(t, todayIst) === todayIst);
@@ -58,6 +56,11 @@ export const PerformanceOverviewCard: React.FC<PerformanceOverviewCardProps> = (
                 {language === 'ml' ? 'ട്രേഡിംഗ് പെർഫോമൻസ് അവലോകനം' : 'Performance Overview'}
               </h3>
               <div className="flex items-center gap-1">
+                {activePositions.length > 0 && (
+                  <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-cyan-950/70 text-cyan-300 border border-cyan-500/40 animate-pulse">
+                    {language === 'ml' ? 'ഓപ്പൺ' : 'Open'}: {activePositions.length}
+                  </span>
+                )}
                 <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-emerald-950/60 text-emerald-300 border border-emerald-800/50">
                   {language === 'ml' ? 'ഇന്ന്' : 'Today'}: {todayTrades.length}
                 </span>
@@ -188,35 +191,51 @@ export const PerformanceOverviewCard: React.FC<PerformanceOverviewCardProps> = (
               todayTrades={todayTrades}
               todayMetrics={todayMetrics}
               allTimeMetrics={allTimeMetrics}
+              activePositionsCount={activePositions.length}
             />
           )}
 
           {/* SINGLE VIEW (TODAY or ALL_TIME) */}
           {timeView !== 'COMPARE' && (
             <>
-              {/* Empty state banner when viewing TODAY and today trades are 0 */}
+              {/* Active trade or empty state banner when viewing TODAY and closed todayTrades are 0 */}
               {timeView === 'TODAY' && todayTrades.length === 0 && (
-                <div className="p-4 rounded-xl border border-slate-800 bg-slate-900/60 text-center space-y-2">
-                  <p className="text-xs sm:text-sm font-bold text-slate-300">
-                    {language === 'ml'
-                      ? 'ഇന്ന് പുതിയ ട്രേഡുകൾ ഒന്നും നടന്നിട്ടില്ല (0 Trades Today)'
-                      : 'No new trades executed today'}
-                  </p>
-                  <p className="text-[11px] text-slate-400">
-                    {language === 'ml'
-                      ? 'ഇന്ന് Upstox ടോക്കൺ നൽകാത്തതിനാലോ ഇന്നത്തെ ട്രേഡിംഗ് സമയം അവസാനിച്ചതിനാലോ പുതിയ ട്രേഡുകൾ എടുത്തിട്ടില്ല. കഴിഞ്ഞ ദിവസങ്ങളിലെ ട്രേഡ് ഹിസ്റ്ററി കാണാൻ താഴെയുള്ള ബട്ടൺ ക്ലിക്ക് ചെയ്യുക.'
-                      : 'No orders were placed today. Click below to inspect your complete cumulative trading history.'}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setTimeView('ALL_TIME')}
-                    className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition shadow-md shadow-indigo-600/30"
-                  >
-                    {language === 'ml'
-                      ? '🌐 ആകെ ഹിസ്റ്ററി കാണുക (All-Time)'
-                      : '🌐 View All-Time History'}
-                  </button>
-                </div>
+                activePositions.length > 0 ? (
+                  <div className="p-4 rounded-xl border border-emerald-500/40 bg-emerald-950/25 text-center space-y-1.5">
+                    <p className="text-xs sm:text-sm font-bold text-emerald-300">
+                      {language === 'ml'
+                        ? `ഇപ്പോൾ ${activePositions.length} ട്രേഡ് ലൈവായി നടക്കുന്നുണ്ട്! (Active Open Trade)`
+                        : `${activePositions.length} Active Trade(s) Currently Open Today`}
+                    </p>
+                    <p className="text-[11px] text-slate-300">
+                      {language === 'ml'
+                        ? 'ഈ ട്രേഡ് ഇപ്പോൾ തുറന്നിരിക്കുകയാണ്. ഇത് വിറ്റു ക്ലോസ് ആകുമ്പോഴാണ് ഇന്നത്തെ പൂർത്തിയായ ലാഭ/നഷ്ട കണക്കുകളിൽ ചേരുക.'
+                        : 'Open positions are shown live above and will move into Today’s closed P&L summary as soon as exited.'}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="p-4 rounded-xl border border-slate-800 bg-slate-900/60 text-center space-y-2">
+                    <p className="text-xs sm:text-sm font-bold text-slate-300">
+                      {language === 'ml'
+                        ? 'ഇന്ന് പൂർത്തിയായ ട്രേഡുകൾ ഒന്നും ഇല്ല (0 Closed Trades Today)'
+                        : 'No closed trades recorded today'}
+                    </p>
+                    <p className="text-[11px] text-slate-400">
+                      {language === 'ml'
+                        ? 'ഇന്ന് ഇതുവരെ ക്ലോസ് ചെയ്ത ട്രേഡുകൾ ഇല്ല. കഴിഞ്ഞ ദിവസങ്ങളിലെ ട്രേഡ് ഹിസ്റ്ററി കാണാൻ താഴെയുള്ള ബട്ടൺ ക്ലിക്ക് ചെയ്യുക.'
+                        : 'No completed exits recorded today yet. Click below to inspect your complete cumulative trading history.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setTimeView('ALL_TIME')}
+                      className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition shadow-md shadow-indigo-600/30"
+                    >
+                      {language === 'ml'
+                        ? '🌐 ആകെ ഹിസ്റ്ററി കാണുക (All-Time)'
+                        : '🌐 View All-Time History'}
+                    </button>
+                  </div>
+                )
               )}
 
               <PerformanceSummaryCards

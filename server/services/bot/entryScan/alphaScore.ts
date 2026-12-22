@@ -11,6 +11,7 @@ export interface AlphaScoreInput {
   hasMtfConfirmation: boolean;
   rvol?: number;
   confidenceScore?: number;
+  isOptionSellingEntry?: boolean;
 }
 
 export interface AlphaScoreResult {
@@ -29,10 +30,16 @@ export const computeAlphaScore = ({
   hasMtfConfirmation,
   rvol,
   confidenceScore,
+  isOptionSellingEntry = false,
 }: AlphaScoreInput): AlphaScoreResult => {
+  const targetPoints = isOptionSellingEntry
+    ? optionPrice - effectiveTarget1
+    : effectiveTarget1 - optionPrice;
+  const fallbackNet = Math.max(350, targetPoints * targetQuantity - totalTradeBrokerage);
   const expNetProfit = Number(
-    expectedNetProfit ||
-      Math.max(350, (effectiveTarget1 - optionPrice) * targetQuantity - totalTradeBrokerage),
+    typeof expectedNetProfit === 'number' && Number.isFinite(expectedNetProfit) && expectedNetProfit > 0
+      ? expectedNetProfit
+      : fallbackNet,
   );
   const profitYield = expNetProfit / Math.max(100, totalRequiredCash);
   const mtfStatusBonus = hasMtfConfirmation ? 1.35 : 1.0;

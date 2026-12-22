@@ -2,9 +2,20 @@
 // paper balance cannot fund one lot including brokerage.
 import { botConfig, botLogs, paperPositions, paperTradeHistory } from '../../../state';
 import { getPaperInitialCapital } from '../../persistence';
+import { computePaperBalance } from './capitalSizing';
+import { formatIstTimeString } from '../../../lib/history/timeUtils';
+
+export interface CapitalGuardCandidate {
+  optionSymbol: string;
+  entryRequiredCash?: number;
+  totalRequiredCashWithBrokerage: number;
+}
 
 /** True when the candidate must be skipped for lack of funds. */
-export function isBlockedByCapitalGuard(cand: any, liveAvailableMargin: number): boolean {
+export function isBlockedByCapitalGuard(
+  cand: CapitalGuardCandidate,
+  liveAvailableMargin: number,
+): boolean {
   if (botConfig.mode === 'UPSTOX_LIVE') {
     const requiredLiveEntryCash = Number(
       cand.entryRequiredCash || cand.totalRequiredCashWithBrokerage,
@@ -13,7 +24,7 @@ export function isBlockedByCapitalGuard(cand: any, liveAvailableMargin: number):
       const warnMsg = `[LIVE CAPITAL GUARD] ⚠️ ബാലൻസ് കുറവായതിനാൽ (₹${liveAvailableMargin.toLocaleString('en-IN')}) പുതിയ ട്രേഡ് എടുത്തില്ല. ഗുണനിലവാരമുള്ള ട്രേഡിന് ₹${requiredLiveEntryCash.toLocaleString('en-IN')} ആവശ്യമാണ്. അനാവശ്യ OTM ട്രേഡുകൾ ഒഴിവാക്കി പണം സംരക്ഷിച്ചു.`;
       botLogs.unshift({
         id: Date.now().toString(),
-        time: new Date().toLocaleTimeString(),
+        time: formatIstTimeString(),
         message: warnMsg,
         type: 'ERROR',
       });
@@ -21,24 +32,18 @@ export function isBlockedByCapitalGuard(cand: any, liveAvailableMargin: number):
       return true;
     }
   } else if (botConfig.mode === 'PAPER_TRADING') {
-    // Paper Mode Capital Guard (consistent ₹2000 default paper capital)
-    const initialBalance = getPaperInitialCapital();
-    const totalRealized = paperTradeHistory
-      .filter((t: any) => !t.mode || t.mode === 'PAPER_TRADING')
-      .reduce(
-        (acc, t) => acc + (t.netRealizedPnL ?? (t.realizedPnL || 0) - (t.brokerageCharges || 0)),
-        0,
-      );
-    const totalInvestedInOpen = paperPositions
-      .filter((p: any) => !p.mode || p.mode === 'PAPER_TRADING')
-      .reduce((acc, p) => acc + p.buyPrice * p.quantity, 0);
-    const currentPaperBalance = initialBalance + totalRealized - totalInvestedInOpen;
+    const currentPaperBalance = computePaperBalance({
+      initialCapital: getPaperInitialCapital(),
+      paperBalanceResetAt: Number(botConfig.paperBalanceResetAt || 0),
+      openPaperPositions: paperPositions,
+      paperTradeHistory,
+    });
 
     if (cand.totalRequiredCashWithBrokerage > currentPaperBalance) {
       const warnMsg = `[PAPER CAPITAL GUARD] Cannot buy ${cand.optionSymbol}: 1 Lot requires ₹${cand.totalRequiredCashWithBrokerage.toLocaleString('en-IN')}, but virtual balance is only ₹${currentPaperBalance.toFixed(2)}. Trade blocked to prevent overleveraging.`;
       botLogs.unshift({
         id: Date.now().toString(),
-        time: new Date().toLocaleTimeString(),
+        time: formatIstTimeString(),
         message: warnMsg,
         type: 'ERROR',
       });

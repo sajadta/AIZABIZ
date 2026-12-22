@@ -45,8 +45,12 @@ export const useLivePositionMarks = ({
             }
           }
         } else {
+          const posBaseSym = String(pos.symbol || '').replace(/-(EQ|BE)$/i, '').toUpperCase();
           const q = quotes.find(
-            (item) => pos.symbol.startsWith(item.symbol) || item.symbol === pos.symbol,
+            (item) =>
+              (pos.instrumentKey && item.instrumentKey === pos.instrumentKey) ||
+              item.symbol === pos.symbol ||
+              String(item.symbol || '').replace(/-(EQ|BE)$/i, '').toUpperCase() === posBaseSym,
           );
           if (q && q.ltp > 0) currentLTP = q.ltp;
         }
@@ -61,13 +65,19 @@ export const useLivePositionMarks = ({
         const pnlPercent = hasValidEntry ? (pnl / (pos.buyPrice * pos.quantity)) * 100 : 0;
         const nextPnl = Number(pnl.toFixed(2));
         const nextPnlPercent = Number(pnlPercent.toFixed(2));
-        const nextHighestLTP = Math.max(pos.highestLTP || pos.buyPrice, currentLTP);
-        const highestPnl = Math.max(pos.highestPnl || 0, pnl);
+        const nextHighestLTP = isBuy
+          ? Math.max(pos.highestLTP || pos.buyPrice, currentLTP)
+          : pos.highestLTP;
+        const nextLowestLTP = !isBuy
+          ? Math.min(pos.lowestLTP || pos.buyPrice || currentLTP, currentLTP)
+          : pos.lowestLTP;
+        const highestPnl = Math.max(pos.highestPnl || 0, nextPnl);
         if (
           pos.currentLTP === currentLTP &&
           pos.pnl === nextPnl &&
           pos.pnlPercent === nextPnlPercent &&
           pos.highestLTP === nextHighestLTP &&
+          pos.lowestLTP === nextLowestLTP &&
           pos.highestPnl === highestPnl
         ) {
           return pos;
@@ -79,6 +89,7 @@ export const useLivePositionMarks = ({
           pnl: nextPnl,
           pnlPercent: nextPnlPercent,
           highestLTP: nextHighestLTP,
+          lowestLTP: nextLowestLTP,
           highestPnl,
         };
       });

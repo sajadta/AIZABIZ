@@ -5,12 +5,41 @@ import type { Request, Response } from "express";
 import { upstoxConfig, invalidTokens } from "./state";
 import { isJwtTokenActuallyExpired, saveTokenBackupToDisk } from "./lib/tokens";
 import { savePostgresDb } from "./services/persistence";
+import { isRequestAuthenticated } from "./lib/securityLock";
+
+function isAllowedCorsOrigin(origin: string | undefined, hostHeader: string | undefined): boolean {
+  if (!origin) return false;
+  try {
+    const parsed = new URL(origin);
+    if (hostHeader && parsed.host === hostHeader) return true;
+    const h = parsed.hostname.toLowerCase();
+    if (h === "localhost" || h === "127.0.0.1") return true;
+    if (h.endsWith(".run.app") || h.endsWith(".onrender.com") || h.endsWith(".aistudio.google.com")) {
+      return true;
+    }
+    const configuredUrl = process.env.APP_URL || process.env.RENDER_EXTERNAL_URL || "";
+    if (configuredUrl) {
+      const cfgHost = new URL(configuredUrl).host;
+      if (parsed.host === cfgHost) return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
 
 export function applyCorsMiddleware(app: express.Application) {
   app.use((req, res, next) => {
-    res.setHeader("Access-Control-Allow-Origin", "*");
+    const origin = req.headers.origin;
+    if (origin && isAllowedCorsOrigin(origin, req.headers.host)) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Vary", "Origin");
+    }
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With");
+    res.setHeader(
+      "Access-Control-Allow-Headers",
+      "Content-Type, Authorization, X-Terminal-Session, X-Requested-With",
+    );
     if (req.method === "OPTIONS") {
       return res.status(200).end();
     }
@@ -36,7 +65,10 @@ export function applySecurityFirewall(app: express.Application) {
     if (
       cleanPath.startsWith('/.') ||
       cleanPath.includes('.upstox') ||
-      cleanPath.includes('.json') && !cleanPath.startsWith('/api') && !cleanPath.includes('manifest') ||
+      (cleanPath.includes('.json') &&
+        !cleanPath.startsWith('/api') &&
+        !cleanPath.includes('manifest') &&
+        cleanPath !== '/firebase-applet-config.json') ||
       isServerSourceRequest(cleanPath) ||
       cleanPath.includes('render.yaml')
     ) {
@@ -48,6 +80,9 @@ export function applySecurityFirewall(app: express.Application) {
 
 export function applyApiTokenAdoption(app: express.Application) {
   app.use(["/api/market", "/api/instrument", "/api/trading", "/api/bot"], (req, res, next) => {
+    if (!isRequestAuthenticated(req)) {
+      return next();
+    }
     const authHeader = req.headers.authorization;
     if (authHeader && authHeader.startsWith("Bearer ")) {
       const token = authHeader.substring(7).trim();

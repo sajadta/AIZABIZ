@@ -4,12 +4,17 @@ import { botConfig, botLogs } from '../../../state';
 import { isBlockedByCapitalGuard } from './entryCapitalGuard';
 import { executePaperEntry } from './executePaperEntry';
 import { executeLiveEntry } from './executeLiveEntry';
+import { validateSizedCandidateSanity } from './preTradeSanity';
+import { isPositionForIndex } from '../../../lib/instruments';
+import type { SizedOptionCandidate, TrackedBotPosition } from './tradeTypes';
+import { formatIstTimeString } from '../../../lib/history/timeUtils';
 
 export interface ExecuteCandidatesContext {
   token: string;
-  marketAlphaCandidates: any[];
-  activePositions: any[];
+  marketAlphaCandidates: SizedOptionCandidate[];
+  activePositions: TrackedBotPosition[];
   maxAllowedConcurrent: number;
+  effectiveCapital?: number;
   isDailyTradeLimitReached: boolean;
   isInPostExitCooldown: boolean;
   isTradingDay: boolean;
@@ -22,23 +27,22 @@ export async function executeTopCandidates({
   marketAlphaCandidates,
   activePositions,
   maxAllowedConcurrent,
+  effectiveCapital = 0,
   isDailyTradeLimitReached,
   isInPostExitCooldown,
   isTradingDay,
   isTradingHours,
   liveAvailableMargin,
 }: ExecuteCandidatesContext): Promise<void> {
-  // PASS 2: Multi-Index Alpha Comparison & Execution of the #1 Most Profitable Setup
   if (
     marketAlphaCandidates.length > 0 &&
     activePositions.length < maxAllowedConcurrent &&
     !botConfig.dailyLossLocked &&
     !isDailyTradeLimitReached &&
-    !isInPostExitCooldown &&
+    (!isInPostExitCooldown || marketAlphaCandidates.some((c) => (c.signal?.confidenceScore ?? 0) >= 75)) &&
     isTradingDay &&
     isTradingHours
   ) {
-    // If OPTIONS_ONLY mode is active, strictly filter out any equity trade candidates
     if (botConfig.tradeMode === 'OPTIONS_ONLY') {
       for (let i = marketAlphaCandidates.length - 1; i >= 0; i--) {
         if (marketAlphaCandidates[i].isEquityTrade) {
@@ -47,7 +51,8 @@ export async function executeTopCandidates({
       }
     }
 
-    // Sort all index candidates by alphaOpportunityScore descending!
+    if (marketAlphaCandidates.length === 0) return;
+
     marketAlphaCandidates.sort((a, b) => b.alphaOpportunityScore - a.alphaOpportunityScore);
 
     const topPick = marketAlphaCandidates[0];
@@ -60,28 +65,59 @@ export async function executeTopCandidates({
 
     botLogs.unshift({
       id: Date.now().toString(),
-      time: new Date().toLocaleTimeString(),
-      message: `[MULTI-INDEX OPPORTUNITY SCANNER] Scanned 6 Major Indices: ${summaryIndices}. Top Pick: ${topPick.idx.symbol} (${topPick.optionSymbol}) chosen as #1 MOST PROFITABLE opportunity!`,
+      time: formatIstTimeString(),
+      message: `[MULTI-INDEX CONCURRENT SCANNER] Slots Open: ${Math.max(0, maxAllowedConcurrent - activePositions.length)}/${maxAllowedConcurrent} | ${summaryIndices}. Top Pick: ${topPick.idx.symbol} (${topPick.optionSymbol})`,
       type: 'SIGNAL',
     });
     if (botLogs.length > 200) botLogs.length = 200;
 
+    let remainingLiveMargin = Number(liveAvailableMargin || 0);
+    let remainingPaperCash = Number(effectiveCapital || 0);
+
     for (const cand of marketAlphaCandidates) {
       if (activePositions.length >= maxAllowedConcurrent) break;
 
-      const isUnderlyingAlreadyOpen = activePositions.some(
-        (p: any) =>
-          p.underlyingInstrumentKey === cand.idx.key ||
-          (p.symbol && p.symbol.startsWith(cand.idx.symbol.split(' ')[0])),
+      const sanity = validateSizedCandidateSanity(cand);
+      if (!sanity.valid) {
+        botLogs.unshift({
+          id: Date.now().toString(),
+          time: formatIstTimeString(),
+          message: `[PRE-TRADE SANITY BLOCK] Blocked ${cand.optionSymbol}: ${sanity.reason}`,
+          type: 'WARN',
+        });
+        if (botLogs.length > 200) botLogs.length = 200;
+        continue;
+      }
+
+      const isUnderlyingAlreadyOpen = activePositions.some((p) =>
+        isPositionForIndex(p, cand.idx),
       );
       if (isUnderlyingAlreadyOpen) continue;
 
-      if (isBlockedByCapitalGuard(cand, liveAvailableMargin)) continue;
-
-      if (botConfig.mode === 'PAPER_TRADING') {
-        executePaperEntry(cand);
-      } else if (botConfig.mode === 'UPSTOX_LIVE' && token) {
-        await executeLiveEntry({ token, cand, liveAvailableMargin, activePositions });
+      if (botConfig.mode === 'UPSTOX_LIVE') {
+        if (isBlockedByCapitalGuard(cand, remainingLiveMargin)) continue;
+        if (token) {
+          const entryPlaced = await executeLiveEntry({
+            token,
+            cand,
+            liveAvailableMargin: remainingLiveMargin,
+            activePositions,
+          });
+          if (entryPlaced) {
+            remainingLiveMargin = Math.max(
+              0,
+              remainingLiveMargin - Number(cand.totalRequiredCashWithBrokerage || 0),
+            );
+          }
+        }
+      } else {
+        if (isBlockedByCapitalGuard(cand, remainingPaperCash)) continue;
+        const cashNeeded = Number(cand.totalRequiredCashWithBrokerage || cand.entryRequiredCash || 0);
+        if (remainingPaperCash > 0 && cashNeeded > remainingPaperCash) continue;
+        executePaperEntry(cand, activePositions);
+        if (remainingPaperCash > 0) {
+          remainingPaperCash = Math.max(0, remainingPaperCash - cashNeeded);
+        }
       }
     }
   }

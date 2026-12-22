@@ -47,8 +47,10 @@ export function buildSupervisorAuditReport() {
     winRatePct,
     todayWinRatePct,
     peakCaptureEfficiencyPct,
+    brokerageToGrossRatioPct,
     riskRewardRatio,
     maxDrawdownPct,
+    excludedTestTradesCount,
   } = forensics;
 
   // Dynamically update directive statuses based on real live trade forensics
@@ -105,13 +107,13 @@ export function buildSupervisorAuditReport() {
       patch: { trailingStopLoss: true },
     });
   }
-  if (Number(botConfig.minConfidence || 78) < 78) {
+  if (Number(botConfig.minConfidence ?? 0) > 0) {
     issuesDetected.push({
-      code: 'LOW_CONFIDENCE_THRESHOLD',
+      code: 'LEGACY_CONFIDENCE_LOCK',
       severity: 'MEDIUM',
-      problemMl: `Min Confidence ${botConfig.minConfidence}% ആണ്.`,
-      solutionMl: 'Min Confidence 78% ആയി നിശ്ചയിക്കാം.',
-      patch: { minConfidence: 78 },
+      problemMl: `Min Confidence ${botConfig.minConfidence}% ലോക്ക് നല്ല മൾട്ടി-പരാമീറ്റർ ട്രേഡുകളെ തടയാൻ സാധ്യതയുണ്ട്.`,
+      solutionMl: 'കൃത്രിമ Confidence % ഒഴിവാക്കി Full Parameter Verification Gate ആക്കാം.',
+      patch: { minConfidence: 0 },
     });
   }
   if (lossCount > 0) {
@@ -120,7 +122,7 @@ export function buildSupervisorAuditReport() {
       severity: 'INFO',
       problemMl: `മുൻ ട്രേഡുകളിൽ ${lossCount} എണ്ണം സ്റ്റോപ്പ്-ലോസ് അടിച്ചിരുന്നു.`,
       solutionMl:
-        'ബ്രോക്കറേജ് നഷ്ടം ഒഴിവാക്കാൻ 78% MinConfidence-ഉം FIFO യഥാർത്ഥ എൻട്രി വിലയും 15-മിനിറ്റ് ലോസ്-സ്ട്രൈക്ക് ലോക്കൗട്ടും ആക്ടീവ് ആക്കി.',
+        'ബ്രോക്കറേജ് നഷ്ടം ഒഴിവാക്കാൻ Full Parameter Verification-ഉം FIFO യഥാർത്ഥ എൻട്രി വിലയും 60-മിനിറ്റ് ലോസ്-സ്ട്രൈക്ക് ലോക്കൗട്ടും ആക്ടീവ് ആക്കി.',
       patch: {},
     });
   }
@@ -137,10 +139,9 @@ export function buildSupervisorAuditReport() {
   const combinedPatch = issuesDetected.reduce((acc, item) => ({ ...acc, ...item.patch }), {});
   const activeConfigPenalty =
     (Number(botConfig.stopLossPercent || 18.0) < 12.0 ? 5 : 0) +
-    (!botConfig.trailingStopLoss ? 8 : 0) +
-    (Number(botConfig.minConfidence || 55) < 50 ? 5 : 0);
+    (!botConfig.trailingStopLoss ? 8 : 0);
   const complianceScore = Math.max(
-    80,
+    0,
     Math.min(
       100,
       Math.round(
@@ -162,9 +163,9 @@ export function buildSupervisorAuditReport() {
     activePositionsCount: activePosList.length,
     activePositionsAudit: activePosList.map((p: any) => {
       const qty = Number(p.quantity || 1);
-      const curNet = Number(
-        p.liveTrajectoryRadar?.currentNetProfit ?? (p.currentLTP - p.buyPrice) * qty - 55,
-      );
+      const isShort = p.type === 'SELL' || p.transactionType === 'SELL';
+      const rawGross = isShort ? (p.buyPrice - p.currentLTP) * qty : (p.currentLTP - p.buyPrice) * qty;
+      const curNet = Number(p.liveTrajectoryRadar?.currentNetProfit ?? rawGross - 55);
       const peakNet = Number(p.highestNetPnl ?? curNet);
       return {
         symbol: p.symbol,
@@ -178,6 +179,7 @@ export function buildSupervisorAuditReport() {
         autoTarget:
           p.target || p.liveTrajectoryRadar?.dynamicTargetPrice || p.estimatedMaxOptionPrice,
         trajectory: p.liveTrajectoryRadar,
+        liveParameterAudit: p.liveParameterAudit,
       };
     }),
     performanceSummary: {
@@ -189,6 +191,8 @@ export function buildSupervisorAuditReport() {
       totalBrokerageEst: Number(totalBrokerageEst.toFixed(2)),
       netPnLTotal: Number(netPnLTotal.toFixed(2)),
       peakCaptureEfficiencyPct,
+      brokerageToGrossRatioPct,
+      excludedTestTradesCount,
       maxDrawdownRs: Number(maxDrawdownRs.toFixed(2)),
       maxDrawdownPct,
       riskRewardRatio: `1:${riskRewardRatio}`,

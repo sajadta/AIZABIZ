@@ -5,8 +5,11 @@ import { upstoxConfig, botLogs, invalidTokens, getLastWebhookDiagnostic } from "
 import { isJwtTokenActuallyExpired, saveTokenBackupToDisk } from "../lib/tokens";
 import { isUpstoxAuthFailureError } from "../utils";
 import { parseUpstoxFundsData, getProxyStatusSummary, ensureProxyHealthVerified } from "../services/upstoxTransport";
-import { syncTokenFromRenderWebhookBridge, getLiveOutboundIp, lastVerifiedTokenStatus, setLastVerifiedTokenStatus, resetVerifiedTokenCache } from "../services/tokenSync";
+import { syncTokenFromRenderWebhookBridge, getLiveOutboundIp, lastVerifiedTokenStatus, setLastVerifiedTokenStatus, resetVerifiedTokenCache, runScheduledMorningAutoLogin } from "../services/tokenSync";
+import { savePostgresDb } from "../services/persistence";
 import { computeEffectiveHoldingQuantity } from "../lib/portfolioNormalize";
+import { isRequestAuthenticated, maskMobile, maskProxyUrl } from "../lib/securityLock";
+import { resolveUpstoxRedirectUri } from "../lib/upstoxRedirect";
 import { registerOtpRoutes } from "./market/otp";
 import { registerAuthConfigRoutes } from "./market/auth";
 import { registerWebhookRoutes } from "./market/webhook";
@@ -30,8 +33,15 @@ export function registerMarketRoutes(app: express.Application) {
 app.get("/api/market/config", async (req: Request, res: Response) => {
   await ensureProxyHealthVerified(1200);
 
+  const authenticated = isRequestAuthenticated(req);
   const headerToken = req.headers.authorization?.replace("Bearer ", "").trim() || "";
-  if (headerToken && headerToken.length > 20 && !invalidTokens.has(headerToken) && !isJwtTokenActuallyExpired(headerToken)) {
+  if (
+    authenticated &&
+    headerToken &&
+    headerToken.length > 20 &&
+    !invalidTokens.has(headerToken) &&
+    !isJwtTokenActuallyExpired(headerToken)
+  ) {
     if (upstoxConfig.accessToken !== headerToken) {
       upstoxConfig.accessToken = headerToken;
       resetVerifiedTokenCache();
@@ -154,23 +164,24 @@ app.get("/api/market/config", async (req: Request, res: Response) => {
             saveTokenBackupToDisk(upstoxConfig.accessToken, upstoxConfig);
           } else if (
             profileData &&
-            isUpstoxAuthFailureError(profileRes.status, profileData) &&
-            (isJwtTokenActuallyExpired(upstoxConfig.accessToken) ||
-              Date.now() - lastVerifiedTokenStatus.verifiedAt > 10 * 60 * 1000)
+            isUpstoxAuthFailureError(profileRes.status, profileData)
           ) {
-            // Logic Fix: Only mark expired if Upstox explicitly returned 401/UDAPI100050 AND JWT is truly expired or unverified for >10m
             const reason = isJwtTokenActuallyExpired(upstoxConfig.accessToken) ? "JWT Expired" : "Upstox 401 Auth Failure";
             botLogs.unshift({
               id: Date.now().toString(),
-              time: new Date().toLocaleTimeString(),
-              message: `⚠️ Upstox Token disconnected (${reason}). Please reconnect.`,
-              messageMalayalam: `⚠️ Upstox ടോക്കൺ കാലാവധി കഴിഞ്ഞു (${reason === "JWT Expired" ? "സമയപരിധി കഴിഞ്ഞു" : "അംഗീകാരം റദ്ദാക്കപ്പെട്ടു"}). ദയവായി വീണ്ടും കണക്ട് ചെയ്യുക.`,
+              time: new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' }),
+              message: `⚠️ Upstox Token disconnected (${reason}). Attempting automatic refresh...`,
+              messageMalayalam: `⚠️ Upstox ടോക്കൺ കാലാവധി കഴിഞ്ഞു (${reason === "JWT Expired" ? "സമയപരിധി കഴിഞ്ഞു" : "അംഗീകാരം റദ്ദാക്കപ്പെട്ടു"}). പുതിയ ടോക്കൺ തനിയെ എടുക്കാൻ ശ്രമിക്കുന്നു.`,
               type: "ERROR",
             });
             invalidTokens.add(upstoxConfig.accessToken);
             upstoxConfig.accessToken = "";
+            resetVerifiedTokenCache();
+            saveTokenBackupToDisk("", upstoxConfig);
+            await savePostgresDb().catch(() => { /* ignore */ });
             isConnected = false;
             tokenExpired = true;
+            void runScheduledMorningAutoLogin().catch(() => { /* ignore */ });
           }
         } catch {
           // Network hiccup: keep existing valid token instead of wiping it!
@@ -203,40 +214,51 @@ app.get("/api/market/config", async (req: Request, res: Response) => {
 
   const ipResult = await getLiveOutboundIp();
   const proxySummary = getProxyStatusSummary();
+  const protocol = (req.headers["x-forwarded-proto"] as string) || req.protocol || "https";
+  const host = req.headers.host || "localhost:3000";
+  const resolvedRedirectUri = resolveUpstoxRedirectUri({ protocol, host });
+  const effectiveMobile = upstoxConfig.mobile || process.env.UPSTOX_MOBILE || "";
+  const effectiveTotpSecret = upstoxConfig.totpSecret || process.env.UPSTOX_TOTP_SECRET || process.env.TOTP_SECRET_KEY || "";
+
   res.json({
+    apiKey: authenticated ? upstoxConfig.apiKey || process.env.UPSTOX_API_KEY || "" : "",
     hasApiKey: Boolean(upstoxConfig.apiKey || process.env.UPSTOX_API_KEY),
     hasApiSecret: Boolean(upstoxConfig.apiSecret || process.env.UPSTOX_API_SECRET),
-    redirectUri: upstoxConfig.redirectUri || process.env.UPSTOX_REDIRECT_URI || "",
-    accessToken: upstoxConfig.accessToken,
+    hasPin: Boolean(upstoxConfig.pin || process.env.UPSTOX_PIN),
+    hasTotpSecret: Boolean(effectiveTotpSecret && effectiveTotpSecret.length >= 8),
+    hasMobile: Boolean(effectiveMobile && effectiveMobile.replace(/\D+/g, "").length >= 10),
+    maskedMobile: authenticated ? maskMobile(effectiveMobile) : "",
+    redirectUri: resolvedRedirectUri,
+    accessToken: authenticated ? upstoxConfig.accessToken : "",
     hasToken: isConnected,
     isConnected,
     tokenExpired,
-    userName: userName,
-    userEmail: userEmail,
-    userClientCode: userClientCode,
+    userName: authenticated ? userName : "",
+    userEmail: authenticated ? userEmail : "",
+    userClientCode: authenticated ? userClientCode : "",
     broker: isConnected ? "Upstox Securities Live Engine" : "Setup Required",
     tokenGeneratedAt: upstoxConfig.tokenGeneratedAt || "",
     tokenExpiresAt: upstoxConfig.tokenExpiresAt || "",
     todayTokenValid: isConnected,
-    availableMargin,
-    settledCash,
-    deliverySellCredit,
-    usedMargin,
-    utilizedMargin,
-    payin,
-    payout,
-    totalBalance: Number((availableMargin + Math.max(0, utilizedMargin)).toFixed(2)),
-    holdingsCount,
-    serverOutboundIp: ipResult.ip,
-    serverSecondaryIp: ipResult.secondaryIp,
-    actualDetectedIp: ipResult.actualDetectedIp,
+    availableMargin: authenticated ? availableMargin : 0,
+    settledCash: authenticated ? settledCash : 0,
+    deliverySellCredit: authenticated ? deliverySellCredit : 0,
+    usedMargin: authenticated ? usedMargin : 0,
+    utilizedMargin: authenticated ? utilizedMargin : 0,
+    payin: authenticated ? payin : 0,
+    payout: authenticated ? payout : 0,
+    totalBalance: authenticated
+      ? Number((availableMargin + Math.max(0, utilizedMargin)).toFixed(2))
+      : 0,
+    holdingsCount: authenticated ? holdingsCount : 0,
+    serverOutboundIp: authenticated ? ipResult.ip : "",
+    serverSecondaryIp: authenticated ? ipResult.secondaryIp : "",
+    actualDetectedIp: authenticated ? ipResult.actualDetectedIp : "",
     isFixedProxyActive: ipResult.isFixedProxy,
-    proxyError: proxySummary.lastError || "",
+    proxyError: authenticated ? proxySummary.lastError || "" : "",
     outboundProxyConfigured: Boolean(upstoxConfig.outboundProxyUrl),
-    maskedProxyUrl: upstoxConfig.outboundProxyUrl
-      ? upstoxConfig.outboundProxyUrl.replace(/:[^:@]+@/, ":••••••••@")
-      : "",
-    lastWebhookDiagnostic: getLastWebhookDiagnostic(),
+    maskedProxyUrl: authenticated ? maskProxyUrl(upstoxConfig.outboundProxyUrl) : "",
+    lastWebhookDiagnostic: authenticated ? getLastWebhookDiagnostic() : "",
   });
 });
 

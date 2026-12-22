@@ -1,3 +1,5 @@
+import type { LiveChainOptionMetrics } from './liveParameterAnalysis';
+
 export interface OptionExitDecisionParams {
   pos: any;
   isEodSquareOff: boolean;
@@ -5,6 +7,7 @@ export interface OptionExitDecisionParams {
   latestUnderlyingSig: any;
   openedMs: number;
   optCandlesActive: any[];
+  liveChainMetrics?: LiveChainOptionMetrics;
 }
 
 export interface OptionExitDecision {

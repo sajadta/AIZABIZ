@@ -1,10 +1,10 @@
 // Bot tick live-feed phase: resolves active positions, refreshes live quotes/LTP
 // and computes the IST clock + EOD square-off flag used by the rest of the tick.
-import { botConfig, upstoxConfig, botSignals, paperPositions, globalLiveQuotes, livePositionStateTracker, pendingClosedPositions, lastQuotesCache, getCachedUpstoxLivePositions, setCachedUpstoxLivePositions } from "../../state";
-import { resilientFetchJson } from "../../lib/http";
+import { botConfig, upstoxConfig, botSignals, paperPositions, globalLiveQuotes, livePositionStateTracker, pendingClosedPositions, lastQuotesCache, getLastQuotesCache, getCachedUpstoxLivePositions, setCachedUpstoxLivePositions } from "../../state";
+import { resilientFetch, resilientFetchJson } from "../../lib/http";
 import { normalizeUpstoxShortTermPosition, findOpenFifoLotForRawPosition } from "../../lib/portfolioNormalize";
 import { getCachedLiveDayOrders, computeOpenFifoPositionsFromOrders } from "../../lib/upstoxHistory";
-import { fetchRealNseQuotesFallback } from "../marketData";
+import { fetchRealNseQuotesFallback, isQuotesRateLimited, markQuotesRateLimited, syncGlobalQuotesFromMap } from "../marketData";
 
 export interface BotTickContext {
   token: string;
@@ -61,12 +61,17 @@ export async function prepareTickContext(): Promise<BotTickContext | null> {
               if (!prelim) return null;
 
               const existingTracker = livePositionStateTracker[trackerKey];
+              const priceShiftThreshold = Math.max(0.5, Number(existingTracker?.entryBuyPrice || 0) * 0.02);
+              const isMaterialBuyPriceChange =
+                existingTracker &&
+                Math.abs(Number(existingTracker.entryBuyPrice || 0) - prelim.buyPrice) > priceShiftThreshold;
+              const isStrictlyNewerTrade =
+                existingTracker &&
+                prelim.openedAtMs &&
+                existingTracker.entryOpenedAtMs &&
+                prelim.openedAtMs - existingTracker.entryOpenedAtMs > 60000;
               const isFreshReEntry =
-                !existingTracker ||
-                Math.abs(Number(existingTracker.entryBuyPrice || 0) - prelim.buyPrice) > 0.02 ||
-                (prelim.openedAtMs &&
-                  existingTracker.entryOpenedAtMs &&
-                  Math.abs(prelim.openedAtMs - existingTracker.entryOpenedAtMs) > 5000);
+                !existingTracker || isMaterialBuyPriceChange || isStrictlyNewerTrade;
 
               if (isFreshReEntry) {
                 livePositionStateTracker[trackerKey] = {
@@ -81,6 +86,9 @@ export async function prepareTickContext(): Promise<BotTickContext | null> {
                 };
               }
               const tracker = livePositionStateTracker[trackerKey];
+              if (prelim.openedAtMs && (!tracker.openedAtMs || prelim.openedAtMs < tracker.openedAtMs)) {
+                tracker.openedAtMs = prelim.openedAtMs;
+              }
               tracker.highestLTP = Math.max(tracker.highestLTP, prelim.buyPrice, prelim.currentLTP);
               return normalizeUpstoxShortTermPosition(p, tracker, lotCost);
             })
@@ -98,7 +106,7 @@ export async function prepareTickContext(): Promise<BotTickContext | null> {
 
   let currentLiveQuote = 24200; // Fallback
 
-  // Fetch live quotes to update PNL + Corporate Heavyweights + Active Option Positions on EVERY 1-SECOND tick!
+  // Fetch live quotes to update PNL + Corporate Heavyweights + Active Option Positions on EVERY tick!
   const token = upstoxConfig.accessToken;
   if (!token && botConfig.mode === "UPSTOX_LIVE") {
     botSignals.length = 0;
@@ -112,14 +120,7 @@ export async function prepareTickContext(): Promise<BotTickContext | null> {
     "NSE_INDEX|Nifty Fin Service",
     "NSE_INDEX|NIFTY MID SELECT",
     "BSE_INDEX|BANKEX",
-    "MCX_FO|CRUDEOIL24NOVFUT",
-    "MCX_FO|NATURALGAS24NOVFUT",
-    "MCX_FO|GOLD24NOVFUT",
-    "MCX_FO|SILVER24NOVFUT",
-    "NSE_FO|NIFTY24NOVFUT",
-    "NSE_FO|BANKNIFTY24NOVFUT",
-    "GLOBAL_INDEX|US500",
-    "GLOBAL_INDEX|NDX",
+    "NSE_INDEX|India VIX",
     "NSE_EQ|INE040A01034", // HDFCBANK
     "NSE_EQ|INE002A01018", // RELIANCE
     "NSE_EQ|INE090A01021", // ICICIBANK
@@ -139,40 +140,67 @@ export async function prepareTickContext(): Promise<BotTickContext | null> {
   });
   instruments = Array.from(new Set(instruments));
 
-  let liveQuotesMap: any = { ...(lastQuotesCache.data || {}) };
-  // Avoid UDAPI10005 Rate-Limit on heavy /v2/market-quote/quotes (15+ symbols): refresh full batch every 1200ms
-  const quoteRefreshThresholdMs = 1200;
+  let liveQuotesMap: any = { ...(lastQuotesCache.data || {}), ...(getLastQuotesCache().data || {}) };
+  // Avoid UDAPI10005 Rate-Limit on heavy /v2/market-quote/quotes: refresh batch at most every 4000ms
+  // and immediately fall back to lightweight /v2/market-quote/ltp whenever /quotes is rate-limited.
+  const quoteRefreshThresholdMs = 4000;
+  const newestCentralTs = getLastQuotesCache().timestamp || 0;
+  const newestQuoteTs = Math.max(lastQuotesCache.timestamp || 0, newestCentralTs);
   if (
     token &&
     (Object.keys(liveQuotesMap).length === 0 ||
-      Date.now() - (lastQuotesCache.timestamp || 0) >= quoteRefreshThresholdMs)
+      Date.now() - newestQuoteTs >= quoteRefreshThresholdMs)
   ) {
     try {
-      const qData: any = await resilientFetchJson(
-        `https://api.upstox.com/v2/market-quote/quotes?instrument_key=${encodeURIComponent(instruments.join(","))}`,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            Accept: "application/json",
-            "Api-Version": "2.0",
+      let qData: any = null;
+      if (!isQuotesRateLimited()) {
+        const res = await resilientFetch(
+          `https://api.upstox.com/v2/market-quote/quotes?instrument_key=${encodeURIComponent(instruments.join(","))}`,
+          {
+            headers: {
+              Authorization: `Bearer ${token}`,
+              Accept: "application/json",
+              "Api-Version": "2.0",
+            },
           },
-        },
-        1,
-        4000
-      );
+          0,
+          4000
+        );
+        if (res?.status === 429) {
+          markQuotesRateLimited(15000);
+        } else if (res?.ok) {
+          qData = await res.json().catch(() => null);
+        }
+      }
+      if (!qData?.data) {
+        const ltpFallback: any = await resilientFetchJson(
+          `https://api.upstox.com/v2/market-quote/ltp?instrument_key=${encodeURIComponent(instruments.join(","))}`,
+          {
+            headers: {
+              Authorization: `Bearer ${token}`,
+              Accept: "application/json",
+              "Api-Version": "2.0",
+            },
+          },
+          0,
+          3500
+        );
+        if (ltpFallback?.data) {
+          qData = ltpFallback;
+        }
+      }
       if (qData?.data) {
-        liveQuotesMap = { ...liveQuotesMap, ...qData.data };
-        lastQuotesCache.timestamp = Date.now();
-        lastQuotesCache.data = liveQuotesMap;
-        globalLiveQuotes["last_update"] = new Date().toISOString();
+        liveQuotesMap = { ...liveQuotesMap };
         for (const [k, v] of Object.entries(qData.data)) {
-          globalLiveQuotes[k] = v;
+          liveQuotesMap[k] = { ...(liveQuotesMap[k] || {}), ...(v as any) };
           const tok = (v as any)?.instrument_token;
           if (tok) {
-            globalLiveQuotes[tok] = v;
-            liveQuotesMap[tok] = v;
+            liveQuotesMap[tok] = { ...(liveQuotesMap[tok] || {}), ...(v as any) };
           }
         }
+        lastQuotesCache.timestamp = Date.now();
+        lastQuotesCache.data = liveQuotesMap;
+        syncGlobalQuotesFromMap(qData.data);
       }
     } catch {
       // Ignored
@@ -247,13 +275,14 @@ export async function prepareTickContext(): Promise<BotTickContext | null> {
     if (!liveQuotesMap[k]) liveQuotesMap[k] = globalLiveQuotes[k];
   }
 
-  // Sanitize paperPositions: remove any corrupted position that accidentally got an INDEX key or dummy ₹100 price
+  // Sanitize paperPositions: remove any corrupted position missing a valid instrumentKey/price or mistakenly holding an INDEX key
   paperPositions.splice(0, paperPositions.length, ...paperPositions.filter(
     (p) =>
       p &&
       p.instrumentKey &&
       !String(p.instrumentKey).includes("INDEX") &&
-      !(p.buyPrice === 100 && p.currentLTP === 100),
+      Number(p.quantity || 0) > 0 &&
+      Number(p.buyPrice || 0) > 0,
   ));
 
   const nowIst = new Date(

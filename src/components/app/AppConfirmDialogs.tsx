@@ -31,8 +31,8 @@ export const AppConfirmDialogs: React.FC<ConfirmDialogsProps> = ({
           </h3>
           <p className="text-xs text-slate-300 leading-relaxed">
             {language === 'ml'
-              ? 'എല്ലാ പേപ്പർ ട്രേഡിംഗ് ഹിസ്റ്ററിയും ഓർഡറുകളും ക്ലിയർ ചെയ്ത് അക്കൗണ്ട് ബാലൻസ് ₹10,000 ആയി റീസെറ്റ് ചെയ്യും.'
-              : 'This will clear all paper trading history and orders and reset your balance to ₹10,000.'}
+              ? 'നിലവിലെ പേപ്പർ ബാലൻസ് ₹10,000 ആയി റീസെറ്റ് ചെയ്യും. പഴയ ട്രേഡ് ഹിസ്റ്ററി ക്ലിയർ ചെയ്യില്ല — എല്ലായ്പ്പോഴും സുരക്ഷിതമായി സേവ് ചെയ്തിരിക്കും.'
+              : 'This resets your paper balance to ₹10,000. Saved trade history is permanent and will NOT be cleared.'}
           </p>
           <div className="flex items-center justify-end gap-2 pt-1">
             <button

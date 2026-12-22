@@ -4,9 +4,13 @@ import { otpSessionState, fetchUpstoxWithRetry, buildUpstoxBrowserHeaders, merge
 import { upstoxConfig } from "../../../state";
 import { savePostgresDb } from "../../../services/persistence";
 import { safeParseJsonResponse } from "./parseJson";
+import { requireTerminalAuth } from "../../../lib/securityLock";
+import { resolveUpstoxRedirectUri } from "../../../lib/upstoxRedirect";
+import { ensureProxyHealthVerified } from "../../../services/upstoxTransport";
 
 export function registerSmsOtpRoutes(app: any) {
-  app.post("/api/market/send-sms-otp", async (req: Request, res: Response) => {
+  app.post("/api/market/send-sms-otp", requireTerminalAuth, async (req: Request, res: Response) => {
+    await ensureProxyHealthVerified(3000);
     const { mobile, apiKey, apiSecret, redirectUri, pin } = req.body;
     const protocol = (req.headers["x-forwarded-proto"] as string) || req.protocol || "https";
     const host = req.headers.host || "localhost:3000";
@@ -15,9 +19,12 @@ export function registerSmsOtpRoutes(app: any) {
       .slice(-10);
     const key = String(apiKey || upstoxConfig.apiKey || process.env.UPSTOX_API_KEY || "").trim();
     const secret = String(
-      apiSecret && apiSecret !== "••••••••" ? apiSecret : upstoxConfig.apiSecret || "",
+      apiSecret && apiSecret !== "••••••••" ? apiSecret : upstoxConfig.apiSecret || process.env.UPSTOX_API_SECRET || "",
     ).trim();
-    const uri = String(redirectUri || upstoxConfig.redirectUri || process.env.UPSTOX_REDIRECT_URI || `${protocol}://${host}/api/market/callback`).trim();
+    const rawReqUri = String(redirectUri || "").trim();
+    const isReqUriLocal = rawReqUri.includes("localhost") || rawReqUri.includes("127.0.0.1");
+    const canonicalUri = resolveUpstoxRedirectUri({ protocol, host });
+    const uri = rawReqUri && !isReqUriLocal && rawReqUri === upstoxConfig.redirectUri ? rawReqUri : canonicalUri;
     const cleanPin = String(pin || upstoxConfig.pin || process.env.UPSTOX_PIN || "").trim();
 
     if (cleanMobile.length === 10 && cleanMobile !== "0000000000") {
@@ -65,16 +72,21 @@ export function registerSmsOtpRoutes(app: any) {
       }
       }
 
-      // High-Resilience Fallback: If Upstox dialog was Cloudflare-throttled, use known credentials for user's App
       if (!userId || !internalClientId) {
-        userId =
-          otpSessionState.active?.userId ||
-          otpSessionState.recent[0]?.userId ||
-          "6SZtij90Hccr5G8TIq2krA";
+        userId = otpSessionState.active?.userId || otpSessionState.recent[0]?.userId || "";
         internalClientId =
           otpSessionState.active?.internalClientId ||
           otpSessionState.recent[0]?.internalClientId ||
-          "IND-nyjv70u9xcg2t8e3hkrpdm5b";
+          "";
+      }
+
+      if (!userId || !internalClientId) {
+        return res.status(400).json({
+          success: false,
+          oauthDialogUrl: dialogUrl,
+          error:
+            "Upstox login dialog did not return a session ID. Please use '1-Click OAuth Login' or 'Upstox V3 Approve'.",
+        });
       }
 
       // 2. Immediately request SMS OTP from Upstox (/login/open/v6/auth/1fa/otp/generate) with zero intermediate redirect delay
@@ -120,7 +132,16 @@ export function registerSmsOtpRoutes(app: any) {
         return res.json({
           success: true,
           mobile: cleanMobile,
-          sessionBackup: otpSessionState.active,
+          sessionBackup: {
+            requestId: newSess.requestId,
+            userId: newSess.userId,
+            internalClientId: newSess.internalClientId,
+            validateOtpToken: newSess.validateOtpToken,
+            cookies: newSess.cookies,
+            apiKey: newSess.apiKey,
+            redirectUri: newSess.redirectUri,
+            createdAt: newSess.createdAt,
+          },
           message:
             otpGenData.data.message ||
             `📲 നിങ്ങളുടെ ${cleanMobile.slice(0, 2)}******${cleanMobile.slice(-2)} എന്ന നമ്പറിലേക്ക് Upstox 6-അക്ക SMS OTP അയച്ചിട്ടുണ്ട്! ആ OTP മാത്രം താഴെ നൽകുക — PIN നൽകി ടോക്കൺ എടുക്കുന്ന ബാക്കി എല്ലാം ആപ്പ് തനിയെ ചെയ്യും!`,

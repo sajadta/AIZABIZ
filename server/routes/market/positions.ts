@@ -4,10 +4,12 @@ import type { Request, Response } from "express";
 import { upstoxConfig, invalidTokens, livePositionStateTracker, getCachedUpstoxLivePositions } from "../../state";
 import { normalizeUpstoxShortTermPositionsWithOrders } from "../../lib/portfolioNormalize";
 import { getCachedLiveDayOrders } from "../../lib/upstoxHistory";
+import { requireTerminalAuth } from "../../lib/securityLock";
+import { formatIstTimeString, toIstIsoTimestamp } from "../../lib/history/timeUtils";
 
 export function registerPositionRoutes(app: express.Application) {
   // Real-time Upstox Positions
-  app.get("/api/market/positions", async (req: Request, res: Response) => {
+  app.get("/api/market/positions", requireTerminalAuth, async (req: Request, res: Response) => {
     const token =
       req.headers.authorization?.replace("Bearer ", "") ||
       upstoxConfig.accessToken;
@@ -39,7 +41,7 @@ export function registerPositionRoutes(app: express.Application) {
   });
 
   // Real-time Upstox Orders
-  app.get("/api/market/orders", async (req: Request, res: Response) => {
+  app.get("/api/market/orders", requireTerminalAuth, async (req: Request, res: Response) => {
     const headerToken = req.headers.authorization?.replace("Bearer ", "").trim() || "";
     const token =
       headerToken && !invalidTokens.has(headerToken)
@@ -69,7 +71,10 @@ export function registerPositionRoutes(app: express.Application) {
             quantity: Number(o.quantity) || 1,
             price: Number(o.average_price || o.price) || 0,
             status: o.status || "COMPLETE",
-            timestamp: o.order_timestamp ? new Date(o.order_timestamp).toLocaleTimeString() : new Date().toLocaleTimeString(),
+            timestamp: o.order_timestamp
+              ? formatIstTimeString(toIstIsoTimestamp(o.order_timestamp))
+              : formatIstTimeString(),
+            time: o.order_timestamp ? toIstIsoTimestamp(o.order_timestamp) : new Date().toISOString(),
             mode: "UPSTOX_LIVE",
           }));
           return res.json(mapped);

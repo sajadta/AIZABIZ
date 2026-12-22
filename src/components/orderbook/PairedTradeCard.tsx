@@ -2,6 +2,7 @@ import React from 'react';
 import { BarChart2, Calendar } from 'lucide-react';
 import { formatTradeDateTime, getTradeDuration, translateExitReason } from './tradeUtils';
 import { calculateTradeCharges } from '../../utils/indicators';
+import { formatIstDateLabel, formatIstTime } from '../../utils/istTime';
 import type { Position, Language } from '../../types';
 import type { ViewChartFn } from './types';
 
@@ -12,6 +13,10 @@ interface PairedTradeCardProps {
 }
 
 export const PairedTradeCard: React.FC<PairedTradeCardProps> = ({ pos, language, onViewChart }) => {
+  const isShort = pos.type === 'SELL';
+  const buyPx = Number(pos.buyPrice || 0);
+  const sellPx = Number(pos.sellPrice || pos.currentLTP || buyPx);
+  const qty = Math.max(1, Number(pos.quantity || 1));
   const gross = pos.realizedPnL || 0;
   const isOpt = Boolean(
     pos.isOption ||
@@ -22,10 +27,10 @@ export const PairedTradeCard: React.FC<PairedTradeCardProps> = ({ pos, language,
     Number(pos.brokerageCharges) > 0
       ? Number(pos.brokerageCharges)
       : calculateTradeCharges(
-          Number(pos.buyPrice || 0),
-          Math.max(1, Number(pos.quantity || 1)),
+          isShort ? sellPx : buyPx,
+          qty,
           isOpt,
-          Number(pos.sellPrice || pos.currentLTP || pos.buyPrice || 0),
+          isShort ? buyPx : sellPx,
           pos.instrumentKey || pos.symbol,
         ).roundTripCharges;
   const net = gross - estCharges;
@@ -34,12 +39,10 @@ export const PairedTradeCard: React.FC<PairedTradeCardProps> = ({ pos, language,
   const tradeDateLabel =
     entryDt.dateStr ||
     exitDt.dateStr ||
-    (pos.closeTime ? new Date(pos.closeTime).toLocaleDateString('en-IN') : 'Trade Session');
+    (pos.closeTime ? formatIstDateLabel(pos.closeTime, language) : '') ||
+    'Trade Session';
   const duration = getTradeDuration(pos.openedAtMs || pos.openedAt, pos.closeTime, language);
   const exitReason = translateExitReason(pos.exitReason, language, net, gross);
-  const buyPx = Number(pos.buyPrice || 0);
-  const sellPx = Number(pos.sellPrice || pos.currentLTP || buyPx);
-  const qty = Math.max(1, Number(pos.quantity || 1));
   return (
     <div
       key={`paired_${pos.id}`}
@@ -106,7 +109,7 @@ export const PairedTradeCard: React.FC<PairedTradeCardProps> = ({ pos, language,
         <div className="flex items-center gap-3 sm:gap-5 flex-wrap">
           <div className="flex items-center gap-1.5">
             <span className="text-[11px] font-black text-emerald-400 uppercase bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20">
-              BUY
+              {isShort ? 'SELL' : 'BUY'}
             </span>
             <span className="text-white font-bold text-sm">₹{buyPx.toFixed(2)}</span>
             <span className="text-slate-400 text-[11px] font-sans">
@@ -116,14 +119,11 @@ export const PairedTradeCard: React.FC<PairedTradeCardProps> = ({ pos, language,
           <span className="text-slate-600 font-bold hidden sm:inline">→</span>
           <div className="flex items-center gap-1.5">
             <span className="text-[11px] font-black text-rose-400 uppercase bg-rose-500/10 px-1.5 py-0.5 rounded border border-rose-500/20">
-              SELL
+              {isShort ? 'BUY' : 'SELL'}
             </span>
             <span className="text-white font-bold text-sm">₹{sellPx.toFixed(2)}</span>
             <span className="text-slate-400 text-[11px] font-sans">
-              (
-              {exitDt.timeStr ||
-                (pos.closeTime ? new Date(pos.closeTime).toLocaleTimeString('en-IN') : '—')}
-              )
+              ({exitDt.timeStr || (pos.closeTime ? formatIstTime(pos.closeTime) : '—')})
             </span>
           </div>
         </div>

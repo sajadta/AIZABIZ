@@ -8,7 +8,9 @@ import {
   getDynamicLotSizeInfo,
   lotSizeCache,
 } from '../../lib/instruments';
+import { getTodayIstDateString } from '../../lib/upstoxHistory';
 import { buildSimulatedOptionChain } from './simulatedOptionChain';
+import { requireTerminalAuth } from '../../lib/securityLock';
 
 export function resolveOptionChainSymbol(query: Record<string, any>): string {
   const sym = typeof query?.symbol === 'string' ? query.symbol.trim() : '';
@@ -20,7 +22,7 @@ export function registerOptionChainRoutes(app: express.Application) {
   // 6. Option Chain Data (Real Upstox API with Fallback)
 
   // Real-time instrument lookup (100% Dynamic Live Lot Size from Upstox API)
-  app.get('/api/instrument/details', async (req: Request, res: Response) => {
+  app.get('/api/instrument/details', requireTerminalAuth, async (req: Request, res: Response) => {
     const symbol = String(req.query.symbol || '').trim();
     const rawInstrumentKey = String(req.query.instrumentKey || '').trim();
     const instrumentKey = rawInstrumentKey || getInstrumentKey(symbol);
@@ -59,7 +61,7 @@ export function registerOptionChainRoutes(app: express.Application) {
     });
   });
 
-  app.get('/api/market/optionchain', async (req: Request, res: Response) => {
+  app.get('/api/market/optionchain', requireTerminalAuth, async (req: Request, res: Response) => {
     const symbol = resolveOptionChainSymbol(req.query as Record<string, any>);
     const instrumentKey = getUnderlyingOptionInstrumentKey(symbol);
     const token = upstoxConfig.accessToken;
@@ -91,16 +93,15 @@ export function registerOptionChainRoutes(app: express.Application) {
         throw new Error('No contracts found');
       }
 
-      // Find nearest valid expiry date
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
+      // Find nearest valid expiry date in IST
+      const todayIstStr = getTodayIstDateString();
       const validExpiries: string[] = Array.from<string>(
         new Set<string>(
           contractData.data
-            .map((c: any) => String(c.expiry || ''))
-            .filter((e: string) => e && new Date(e).getTime() >= today.getTime()),
+            .map((c: any) => String(c.expiry || '').slice(0, 10))
+            .filter((e: string) => /^\d{4}-\d{2}-\d{2}$/.test(e) && e >= todayIstStr),
         ),
-      ).sort((a, b) => new Date(a).getTime() - new Date(b).getTime());
+      ).sort();
 
       const requestedExpiry = String(req.query.expiry || '').trim();
       const expiryDate =

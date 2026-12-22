@@ -17,7 +17,9 @@ const bullishSignal = {
 
 test('isCallOptionSymbol distinguishes CE from PE contracts', () => {
   assert.equal(isCallOptionSymbol('NIFTY 25000 CE'), true);
+  assert.equal(isCallOptionSymbol('NIFTY2531325000CE'), true);
   assert.equal(isCallOptionSymbol('NIFTY 25000 PE'), false);
+  assert.equal(isCallOptionSymbol('SENSEX2531174000PE'), false);
   assert.equal(isCallOptionSymbol(undefined), false);
 });
 

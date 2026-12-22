@@ -11,6 +11,7 @@ import type {
   TradingSignal,
 } from '../../../types';
 import type { OrderModalData } from '../types';
+import { apiFetch } from '../../../utils/terminalAuth';
 
 interface BotTabProps {
   quotes: StockQuote[];
@@ -63,7 +64,7 @@ export const BotTab: React.FC<BotTabProps> = ({
         }
         setBotConfig((prev) => {
           const updated = { ...prev, ...cfg };
-          fetch('/api/bot/config', {
+          apiFetch('/api/bot/config', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(updated),

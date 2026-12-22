@@ -6,10 +6,12 @@ import { isUpstoxAuthFailureError } from '../../utils';
 import { saveTokenBackupToDisk } from '../../lib/tokens';
 import { savePostgresDb } from '../../services/persistence';
 import { publishTokenToCloudRelay, resetVerifiedTokenCache } from '../../services/tokenSync';
+import { applyUpstoxTokenToConfig } from '../../services/tokenActivationState';
+import { requireTerminalAuth } from '../../lib/securityLock';
 
 export function registerTokenRoutes(app: express.Application) {
   // Dedicated Daily Token Activation and Verification Endpoint
-  app.post('/api/market/daily-token', async (req: Request, res: Response) => {
+  app.post('/api/market/daily-token', requireTerminalAuth, async (req: Request, res: Response) => {
     const { accessToken } = req.body;
     let token = (accessToken || '').trim();
     if (token.startsWith('Bearer ')) token = token.replace('Bearer ', '').trim();
@@ -41,15 +43,13 @@ export function registerTokenRoutes(app: express.Application) {
       const data = await response.json();
 
       if (data.status === 'success' && data.data) {
-        upstoxConfig.accessToken = token;
-        upstoxConfig.userName = data.data.user_name || 'Live Trader';
-        upstoxConfig.userEmail = data.data.email || 'trader@upstox.com';
-        upstoxConfig.userClientCode = data.data.user_id || 'UPSTOX_USER';
-        upstoxConfig.tokenGeneratedAt = new Date().toLocaleTimeString('en-IN');
-        upstoxConfig.tokenExpiresAt = 'Tomorrow 03:30 AM';
-        if (!botConfig.userExplicitlySelectedMode) {
-          botConfig.mode = 'UPSTOX_LIVE';
-        }
+        const activeMode = applyUpstoxTokenToConfig(upstoxConfig, botConfig, {
+          accessToken: token,
+          userName: data.data.user_name || 'Live Trader',
+          userEmail: data.data.email || 'trader@upstox.com',
+          userClientCode: data.data.user_id || 'UPSTOX_USER',
+          tokenExpiresAt: 'Tomorrow 03:30 AM',
+        });
         invalidTokens.delete(token);
         resetVerifiedTokenCache();
         setCachedUpstoxLivePositions({ timestamp: 0, list: [] });
@@ -63,7 +63,11 @@ export function registerTokenRoutes(app: express.Application) {
 
         return res.json({
           success: true,
-          message: 'Daily Token verified and activated! Live trading mode enabled.',
+          message:
+            activeMode === 'UPSTOX_LIVE'
+              ? 'Daily Token verified and activated! Live trading mode active.'
+              : 'Daily Token verified and activated for live market feeds (Paper Trading stays active).',
+          mode: activeMode,
           profile: {
             userName: upstoxConfig.userName,
             userEmail: upstoxConfig.userEmail,
@@ -94,7 +98,7 @@ export function registerTokenRoutes(app: express.Application) {
   });
 
   // Clear token endpoint
-  app.post('/api/market/clear-token', (req: Request, res: Response) => {
+  app.post('/api/market/clear-token', requireTerminalAuth, (req: Request, res: Response) => {
     upstoxConfig.accessToken = '';
     upstoxConfig.tokenGeneratedAt = '';
     upstoxConfig.tokenExpiresAt = '';
@@ -111,7 +115,7 @@ export function registerTokenRoutes(app: express.Application) {
   });
 
   // Validate token endpoint
-  app.post('/api/market/validate-token', async (req: Request, res: Response) => {
+  app.post('/api/market/validate-token', requireTerminalAuth, async (req: Request, res: Response) => {
     const token = (req.body.accessToken || upstoxConfig.accessToken || '').trim();
     if (!token) {
       return res.status(400).json({ valid: false, error: 'No token provided' });

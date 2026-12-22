@@ -1,7 +1,8 @@
 import { useCallback } from 'react';
 import type { BotLog, ExecutionMode, OrderTransactionType, TradingSignal } from '../types';
-import { safeStorage } from '../utils/storage';
 import { calculateTradeCharges, calculateAffordableLotsWithBrokerage } from '../utils/indicators';
+import { apiFetch } from '../utils/terminalAuth';
+import { formatIstTime } from '../utils/istTime';
 
 interface PlaceOrderPayload {
   symbol: string;
@@ -17,6 +18,7 @@ interface PlaceOrderPayload {
 
 interface UseSignalExecutionParams {
   mode: ExecutionMode;
+  accessToken?: string;
   availableMargin: number;
   maxCapitalPerTrade?: number;
   paperAccountBalance: number;
@@ -28,6 +30,7 @@ interface UseSignalExecutionParams {
 // and brokerage guards the order modal uses.
 export const useSignalExecution = ({
   mode,
+  accessToken = '',
   availableMargin,
   maxCapitalPerTrade,
   paperAccountBalance,
@@ -49,13 +52,12 @@ export const useSignalExecution = ({
       if (!liveLot || liveLot <= 1) {
         try {
           const headers: Record<string, string> = {};
-          const savedTok = safeStorage.getItem('upstox_daily_token');
-          if (savedTok && savedTok.length > 30) {
-            headers['Authorization'] = `Bearer ${savedTok}`;
+          if (accessToken && accessToken.length > 30) {
+            headers['Authorization'] = `Bearer ${accessToken}`;
           }
           const qs = new URLSearchParams({ symbol });
           if (sig.instrumentKey) qs.set('instrumentKey', sig.instrumentKey);
-          const res = await fetch(`/api/instrument/details?${qs.toString()}`, { headers });
+          const res = await apiFetch(`/api/instrument/details?${qs.toString()}`, { headers });
           if (res.ok) {
             const data = await res.json();
             if (Number(data.lotSize) > 0) {
@@ -94,7 +96,7 @@ export const useSignalExecution = ({
         setBotLogs((prev) => [
           {
             id: Date.now().toString(),
-            timestamp: new Date().toLocaleTimeString(),
+            timestamp: formatIstTime(),
             message: `[CAPITAL & BROKERAGE GUARD] Cannot buy ${symbol}: 1 Lot (${baseLot} Qty @ ₹${price}) requires ₹${oneLotTotalWithBrokerage.toLocaleString('en-IN')} (Premium ₹${oneLotCost.toLocaleString('en-IN')} + Brokerage & Taxes ₹${oneLotBrokerage.toFixed(2)}), but available capital is ₹${effectiveCap.toLocaleString('en-IN')}. Order blocked to prevent overleveraging.`,
             type: 'ERROR',
           },
@@ -135,7 +137,15 @@ export const useSignalExecution = ({
         target: sig.target1,
       });
     },
-    [mode, availableMargin, maxCapitalPerTrade, paperAccountBalance, setBotLogs, handlePlaceOrder],
+    [
+      mode,
+      accessToken,
+      availableMargin,
+      maxCapitalPerTrade,
+      paperAccountBalance,
+      setBotLogs,
+      handlePlaceOrder,
+    ],
   );
 
   return { handleExecuteSignal };

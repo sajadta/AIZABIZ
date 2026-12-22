@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import type { BotConfig, ExecutionMode } from '../types';
 import { safeStorage } from '../utils/storage';
+import { apiFetch } from '../utils/terminalAuth';
 
 const INDEX_PRIORITY_MAP: Record<string, string> = {
   'NIFTY 50': 'NIFTY_50_ONLY',
@@ -12,7 +13,7 @@ const INDEX_PRIORITY_MAP: Record<string, string> = {
 };
 
 const persistBotConfig = (updated: BotConfig) => {
-  fetch('/api/bot/config', {
+  apiFetch('/api/bot/config', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(updated),

@@ -5,6 +5,7 @@ import {
   calculateAffordableLotsWithBrokerage,
 } from '../../utils/indicators';
 import type { OrderModalProps } from './orderTypes';
+import { apiFetch } from '../../utils/terminalAuth';
 
 type OrderFormParams = Pick<
   OrderModalProps,
@@ -21,6 +22,7 @@ type OrderFormParams = Pick<
   | 'defaultStopLoss'
   | 'defaultTarget'
   | 'availableMargin'
+  | 'accessToken'
   | 'onPlaceOrder'
 >;
 
@@ -38,6 +40,7 @@ export const useOrderFormState = ({
   defaultStopLoss,
   defaultTarget,
   availableMargin = 0,
+  accessToken = '',
   onPlaceOrder,
 }: OrderFormParams) => {
   // Detect whether this instrument is an Option / F&O contract (uses Lots) or an Equity Stock (uses Shares Qty)
@@ -86,18 +89,13 @@ export const useOrderFormState = ({
       setIsLoadingLot(true);
       try {
         const headers: Record<string, string> = {};
-        try {
-          const savedTok = localStorage.getItem('upstox_daily_token');
-          if (savedTok && savedTok.length > 30) {
-            headers['Authorization'] = `Bearer ${savedTok}`;
-          }
-        } catch {
-          /* ignored */
+        if (accessToken && accessToken.length > 30) {
+          headers['Authorization'] = `Bearer ${accessToken}`;
         }
 
         const qs = new URLSearchParams({ symbol });
         if (instrumentKey) qs.set('instrumentKey', instrumentKey);
-        const res = await fetch(`/api/instrument/details?${qs.toString()}`, { headers });
+        const res = await apiFetch(`/api/instrument/details?${qs.toString()}`, { headers });
         if (res.ok) {
           const data = await res.json();
           const fetchedLot = Number(data.lotSize) || defaultLotSize || 1;
@@ -114,7 +112,7 @@ export const useOrderFormState = ({
       }
     };
     fetchInstrumentDetails();
-  }, [symbol, instrumentKey, isOpen, isOptionOrFo, defaultQuantity, defaultLotSize]);
+  }, [symbol, instrumentKey, isOpen, isOptionOrFo, defaultQuantity, defaultLotSize, accessToken]);
 
   const [price, setPrice] = useState<number>(defaultPrice || 100);
   const [triggerPrice, setTriggerPrice] = useState<number>(
@@ -185,13 +183,10 @@ export const useOrderFormState = ({
           roundTrip: 'true',
         });
         const headers: Record<string, string> = {};
-        try {
-          const savedTok = localStorage.getItem('upstox_daily_token');
-          if (savedTok) headers['Authorization'] = `Bearer ${savedTok}`;
-        } catch {
-          /* ignored */
+        if (accessToken && accessToken.length > 30) {
+          headers['Authorization'] = `Bearer ${accessToken}`;
         }
-        const res = await fetch(`/api/market/brokerage?${qs.toString()}`, { headers });
+        const res = await apiFetch(`/api/market/brokerage?${qs.toString()}`, { headers });
         if (res.ok) {
           const json = await res.json();
           if (json?.data?.charges) {
@@ -219,6 +214,7 @@ export const useOrderFormState = ({
     productType,
     transactionType,
     effectivePrice,
+    accessToken,
   ]);
 
   const currentOrderCharges = calculateTradeCharges(effectivePrice, quantity, isOptionOrFo, target);

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import type { Order, Position, Holding, Language, ChartTradeContext } from '../types';
 import { translations } from '../translations';
 import { formatTradeDateTime } from './orderbook/tradeUtils';
+import { apiFetch } from '../utils/terminalAuth';
 import { useOrderBookSummary } from './orderbook/useOrderBookSummary';
 import { useNewlyAddedIds } from './orderbook/useNewlyAddedIds';
 import { OrderBookHeader } from './orderbook/OrderBookHeader';
@@ -81,7 +82,7 @@ export const OrderBookPositions: React.FC<OrderBookPositionsProps> = ({
     if (isNaN(num) || num <= 0) return;
     setSavingBuyPrice(true);
     try {
-      const res = await fetch('/api/market/holdings/set-buy-price', {
+      const res = await apiFetch('/api/market/holdings/set-buy-price', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ symbol, isin, buyPrice: num }),
@@ -252,6 +253,7 @@ export const OrderBookPositions: React.FC<OrderBookPositionsProps> = ({
 
         {activeTab === 'TRADE_HISTORY' && (
           <TradeHistoryTab
+            positions={positions}
             selectedTradeDateFilter={selectedTradeDateFilter}
             setSelectedTradeDateFilter={setSelectedTradeDateFilter}
             availableTradeDates={availableTradeDates}

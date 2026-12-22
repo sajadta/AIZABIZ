@@ -2,7 +2,10 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { installTerminalAuthFetch } from './utils/terminalAuth';
 import './index.css';
+
+installTerminalAuthFetch();
 
 const rootElement = document.getElementById('root');
 

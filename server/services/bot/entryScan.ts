@@ -27,6 +27,23 @@ import { resolveScanIndices } from './entryScan/scanIndices';
 import { rankAlphaCandidates } from './entryScan/alphaMatrix';
 import { executeTopCandidates } from './entryScan/executeCandidates';
 import { scanIndexCandidates } from './entryScan/scanIndexCandidates';
+import type { SizedOptionCandidate } from './entryScan/tradeTypes';
+import {
+  computeConcurrentSlots,
+  computePerTradeCapitalBudget,
+} from './entryScan/concurrentAllocation';
+import {
+  GLOBAL_POST_EXIT_COOLDOWN_MS,
+  PROFIT_POST_EXIT_COOLDOWN_MS,
+} from './antiChurn';
+import {
+  buildMarketScanStatusLog,
+  shouldEmitThrottledLog,
+} from './entryScan/scanVisibility';
+import { botLogs } from '../../state';
+import { formatIstTimeString } from '../../lib/history/timeUtils';
+
+const lastIdleScanLogMap: Record<string, number> = {};
 
 let cachedLiveDayClosedTrades: { timestamp: number; token: string; trades: any[] } = {
   timestamp: 0,
@@ -54,8 +71,7 @@ export async function runEntryScan(ctx: {
     dynamicDailyLossLimit,
   } = computeSessionCircuitMetrics(cachedLiveDayClosedTrades);
 
-  // Ultra-fast 30s exchange settlement buffer ONLY (no 10-minute cooldown block!)
-  // Quality gates (chop filter, VWAP/MTF alignment, anti-chase) prevent bad entries directly while letting profitable setups run immediately.
+  // Enforce 3-minute global post-exit cooldown so fresh 1m/3m candles settle before new entries
   const nowCooldownCheckMs = Date.now();
   const latestLiveExitTrade = activeSessionTrades
     .map((t: any) => ({
@@ -66,12 +82,16 @@ export async function runEntryScan(ctx: {
   const latestClosedMeta = Object.values(recentClosedStrikes).sort(
     (a: any, b: any) => (b?.exitTime || 0) - (a?.exitTime || 0),
   )[0] as any;
-  const effectiveLastExitMs = Math.max(
-    getLastTradeExitTime(),
-    latestLiveExitTrade?.ts || 0,
-    latestClosedMeta?.exitTime || 0,
-  );
-  const requiredCooldownMs = 30000;
+  const latestClosedTs = latestClosedMeta?.exitTime || 0;
+  const liveExitTs = latestLiveExitTrade?.ts || 0;
+  const effectiveLastExitMs = Math.max(getLastTradeExitTime(), liveExitTs, latestClosedTs);
+  const latestExitWasProfit =
+    latestClosedTs >= liveExitTs && latestClosedMeta
+      ? Number(latestClosedMeta?.netRealizedPnL ?? 0) > 0
+      : Number(latestLiveExitTrade?.net ?? 0) > 0;
+  const requiredCooldownMs = latestExitWasProfit
+    ? PROFIT_POST_EXIT_COOLDOWN_MS
+    : GLOBAL_POST_EXIT_COOLDOWN_MS;
   const isInPostExitCooldown =
     effectiveLastExitMs > 0 && nowCooldownCheckMs - effectiveLastExitMs < requiredCooldownMs;
 
@@ -85,11 +105,9 @@ export async function runEntryScan(ctx: {
     (currentHour < 15 || (currentHour === 15 && currentMinute <= 15));
   const isTradingHours = isNseTradingHours;
 
-  const scanIntervalMs = token ? 600 : 5000;
+  const scanIntervalMs = token ? 4500 : 8000;
   const elapsedSinceLastScan = Date.now() - getLastFullEntryScanAtMs();
-  const shouldRunEntryScanThisTick =
-    elapsedSinceLastScan >= scanIntervalMs ||
-    (botSignals.length === 0 && elapsedSinceLastScan >= 2500);
+  const shouldRunEntryScanThisTick = elapsedSinceLastScan >= scanIntervalMs;
   if ((token || botConfig.mode === 'PAPER_TRADING') && shouldRunEntryScanThisTick) {
     setLastFullEntryScanAtMs(Date.now());
     // Fetch live Upstox available margin (cached 5s to avoid 429 on 200ms loop)
@@ -132,6 +150,7 @@ export async function runEntryScan(ctx: {
       configuredCap,
       liveAvailableMargin,
       initialCapital: getPaperInitialCapital(),
+      paperBalanceResetAt: Number((botConfig as any).paperBalanceResetAt || 0),
       openPaperPositions: paperPositions,
       paperTradeHistory,
     });
@@ -139,29 +158,27 @@ export async function runEntryScan(ctx: {
     const scanIndices = resolveScanIndices(botConfig);
 
     // PASS 1: Collect verified real option candidates across all scanned indices to compare institutional alpha
-    const marketAlphaCandidates: any[] = [];
+    const marketAlphaCandidates: SizedOptionCandidate[] = [];
     const currentTickMultiIndexComparison: any[] = [];
-    const todayTrades = paperTradeHistory.filter(
-      (t: any) => t.closeTime && t.closeTime.startsWith(new Date().toISOString().slice(0, 10)),
-    );
-    const todayCompletedCount = todayTrades.length;
-    const todayNetPnL = todayTrades.reduce(
-      (acc: number, t: any) => acc + (t.netRealizedPnL ?? t.realizedPnL ?? 0),
-      0,
-    );
-    const todayWins = todayTrades.filter(
-      (t: any) => (t.netRealizedPnL ?? t.realizedPnL ?? 0) > 0,
-    ).length;
 
     // Continuous Trading Engine: No artificial daily trade limit cap
     const isDailyTradeLimitReached = false;
     const userConfiguredMax = Number((botConfig as any).maxConcurrentTrades ?? 0);
-    const balanceBasedMax = Math.max(
-      1,
-      Math.min(5, Math.floor(effectiveCapital / (botConfig.mode === 'UPSTOX_LIVE' ? 5000 : 3500))),
-    );
-    const maxAllowedConcurrent = userConfiguredMax === 0 ? balanceBasedMax : userConfiguredMax;
-    // console.log("[ENTRY SCAN] Starting scan for", scanIndices.map(s => s.symbol));
+    const { maxAllowedConcurrent, remainingSlots } = computeConcurrentSlots({
+      effectiveCapital,
+      userConfiguredMax,
+      openPositionsCount: activePositions.length,
+      mode: botConfig.mode,
+    });
+    const slotCapitalBudget = computePerTradeCapitalBudget({
+      effectiveCapital,
+      remainingSlots,
+    });
+
+    const canFallbackToFullCapital =
+      slotCapitalBudget < effectiveCapital &&
+      effectiveCapital > 0 &&
+      remainingSlots > 1;
 
     await scanIndexCandidates({
       token,
@@ -169,7 +186,9 @@ export async function runEntryScan(ctx: {
       activePositions,
       activeSessionTrades,
       liveQuotesMap,
-      effectiveCapital,
+      effectiveCapital: slotCapitalBudget,
+      remainingConcurrentSlots: remainingSlots,
+      allowShortfallLog: !canFallbackToFullCapital,
       isDailyTradeLimitReached,
       isInPostExitCooldown,
       isTradingDay,
@@ -178,17 +197,64 @@ export async function runEntryScan(ctx: {
       currentTickMultiIndexComparison,
     });
 
+    if (marketAlphaCandidates.length === 0 && canFallbackToFullCapital) {
+      currentTickMultiIndexComparison.length = 0;
+      await scanIndexCandidates({
+        token,
+        scanIndices,
+        activePositions,
+        activeSessionTrades,
+        liveQuotesMap,
+        effectiveCapital,
+        remainingConcurrentSlots: 1,
+        allowShortfallLog: true,
+        isDailyTradeLimitReached,
+        isInPostExitCooldown,
+        isTradingDay,
+        isTradingHours,
+        marketAlphaCandidates,
+        currentTickMultiIndexComparison,
+      });
+    }
+
     // Update global multi-index comparative alpha matrix & rank indices
     if (currentTickMultiIndexComparison.length > 0) {
       setLatestMultiIndexAlphaMatrix(rankAlphaCandidates(currentTickMultiIndexComparison));
     }
 
-    // PASS 2: Multi-Index Alpha Comparison & Execution of the #1 Most Profitable Setup
+    if (
+      isTradingDay &&
+      isTradingHours &&
+      marketAlphaCandidates.length === 0 &&
+      activePositions.length === 0 &&
+      currentTickMultiIndexComparison.length > 0 &&
+      shouldEmitThrottledLog(lastIdleScanLogMap, 'market-idle-scan', Date.now(), 180_000)
+    ) {
+      const statusMsg = buildMarketScanStatusLog({
+        mode: botConfig.mode,
+        effectiveCapital,
+        rows: currentTickMultiIndexComparison,
+        dailyLossLocked: Boolean(botConfig.dailyLossLocked),
+        isInPostExitCooldown,
+      });
+      if (statusMsg) {
+        botLogs.unshift({
+          id: `${Date.now()}-scan`,
+          time: formatIstTimeString(),
+          message: statusMsg,
+          type: botConfig.dailyLossLocked ? 'WARN' : 'INFO',
+        });
+        if (botLogs.length > 200) botLogs.length = 200;
+      }
+    }
+
+    // PASS 2: Multi-Index Alpha Comparison & Concurrent Multi-Slot Execution
     await executeTopCandidates({
       token,
       marketAlphaCandidates,
       activePositions,
       maxAllowedConcurrent,
+      effectiveCapital,
       isDailyTradeLimitReached,
       isInPostExitCooldown,
       isTradingDay,

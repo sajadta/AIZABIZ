@@ -2,7 +2,6 @@ import { useState } from 'react';
 import type {
   ChartTradeContext,
   ExecutionMode,
-  Language,
   OrderTransactionType,
   PriceAlert,
 } from '../types';
@@ -27,7 +26,6 @@ export interface OrderModalState {
 export function useAppUiState() {
   const [activeTab, setActiveTab] = useState<TabKey>('CHART');
 
-  const [language, setLanguage] = useState<Language>('ml');
   const [mode, setMode] = useState<ExecutionMode>(() => {
     const savedMode = safeStorage.getItem('aizabiz_preferred_trading_mode');
     if (savedMode === 'PAPER_TRADING' || savedMode === 'UPSTOX_LIVE') {
@@ -62,15 +60,10 @@ export function useAppUiState() {
   const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
   const [isEquityExitConfirmOpen, setIsEquityExitConfirmOpen] = useState(false);
-  const [isTerminalLocked, setIsTerminalLocked] = useState(() => {
-    return safeStorage.getItem('aizabiz_master_unlocked') !== 'true';
-  });
 
   return {
     activeTab,
     setActiveTab,
-    language,
-    setLanguage,
     mode,
     setMode,
     soundEnabled,
@@ -111,7 +104,5 @@ export function useAppUiState() {
     setIsResetConfirmOpen,
     isEquityExitConfirmOpen,
     setIsEquityExitConfirmOpen,
-    isTerminalLocked,
-    setIsTerminalLocked,
   };
 }

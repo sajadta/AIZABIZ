@@ -16,6 +16,9 @@ import {
 import { saveTokenBackupToDisk } from '../../../lib/tokens';
 import { savePostgresDb } from '../../../services/persistence';
 import { publishTokenToCloudRelay, resetVerifiedTokenCache } from '../../../services/tokenSync';
+import { applyUpstoxTokenToConfig } from '../../../services/tokenActivationState';
+import { ensureProxyHealthVerified } from '../../../services/upstoxTransport';
+import { resolveUpstoxRedirectUri } from '../../../lib/upstoxRedirect';
 
 export interface AutoOtpLoginContext {
   res: Response;
@@ -40,6 +43,7 @@ export async function completeAutoOtpLogin({
   ];
 
   if (candidateSessions.length > 0) {
+    await ensureProxyHealthVerified(3000);
     try {
       let sess = candidateSessions[0];
       let verifyData: any = null;
@@ -93,13 +97,8 @@ export async function completeAutoOtpLogin({
         upstoxConfig.apiSecret || sess.apiSecret || process.env.UPSTOX_API_SECRET || '';
 
       if (!verifyData?.success) {
-        res.status(400).json({
-          success: false,
-          error:
-            verifyData?.error?.message ||
-            'നൽകിയ OTP തെറ്റാണ് അല്ലെങ്കിൽ സമയം കഴിഞ്ഞു. വീണ്ടും ശ്രമിക്കുക.',
-        });
-        return true;
+        // If SMS OTP verify fails, allow falling back to PATH B (direct TOTP / Google Authenticator login)
+        return false;
       }
 
       // Extract profileId and userId if returned by OTP verification
@@ -201,10 +200,14 @@ export async function completeAutoOtpLogin({
 
       for (const candSecret of candidateSecrets) {
         const tokenParams = new URLSearchParams();
+        const effectiveRedirect =
+          sess.redirectUri && !sess.redirectUri.includes('localhost') && !sess.redirectUri.includes('127.0.0.1')
+            ? sess.redirectUri
+            : resolveUpstoxRedirectUri();
         tokenParams.append('code', authCode.trim());
         tokenParams.append('client_id', sess.apiKey);
         tokenParams.append('client_secret', candSecret);
-        tokenParams.append('redirect_uri', sess.redirectUri);
+        tokenParams.append('redirect_uri', effectiveRedirect);
         tokenParams.append('grant_type', 'authorization_code');
 
         try {
@@ -235,15 +238,13 @@ export async function completeAutoOtpLogin({
 
       if (tokenData?.access_token) {
         otpSessionState.active = null;
-        upstoxConfig.accessToken = tokenData.access_token;
-        upstoxConfig.userName = tokenData.user_name || process.env.UPSTOX_USER_NAME || '';
-        upstoxConfig.userEmail = tokenData.email || upstoxConfig.userEmail || '';
-        upstoxConfig.userClientCode = tokenData.user_id || process.env.UPSTOX_CLIENT_CODE || '';
-        upstoxConfig.tokenGeneratedAt = new Date().toLocaleTimeString('en-IN');
-        upstoxConfig.tokenExpiresAt = 'Tomorrow 03:30 AM';
-        if (!botConfig.userExplicitlySelectedMode) {
-          botConfig.mode = 'UPSTOX_LIVE';
-        }
+        applyUpstoxTokenToConfig(upstoxConfig, botConfig, {
+          accessToken: tokenData.access_token,
+          userName: tokenData.user_name || process.env.UPSTOX_USER_NAME || '',
+          userEmail: tokenData.email || upstoxConfig.userEmail || '',
+          userClientCode: tokenData.user_id || process.env.UPSTOX_CLIENT_CODE || '',
+          tokenExpiresAt: 'Tomorrow 03:30 AM',
+        });
         invalidTokens.delete(tokenData.access_token);
         resetVerifiedTokenCache();
         setCachedUpstoxLivePositions({ timestamp: 0, list: [] });

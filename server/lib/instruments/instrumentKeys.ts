@@ -1,5 +1,6 @@
 // Static instrument-key resolution for symbols, indices, futures and options.
 import { paperPositions, paperTradeHistory } from '../../state';
+import { getIstDateOffsetString, getIstDayOfWeek } from '../history/timeUtils';
 
 export const lotSizeCache: Record<
   string,
@@ -123,8 +124,7 @@ export const getUnderlyingOptionInstrumentKey = (symbolOrKey: string): string =>
 };
 
 export const getNextExpiry = (symbol: string) => {
-  const d = new Date();
-  const dayOfWeek = d.getDay();
+  const dayOfWeek = getIstDayOfWeek();
   let targetDay = 4;
 
   if (symbol.includes('BANKEX')) targetDay = 1;
@@ -136,6 +136,29 @@ export const getNextExpiry = (symbol: string) => {
   let diff = targetDay - dayOfWeek;
   if (diff < 0) diff += 7;
 
-  const expiryDate = new Date(d.getTime() + diff * 24 * 60 * 60 * 1000);
-  return expiryDate.toISOString().split('T')[0];
+  return getIstDateOffsetString(diff);
 };
+
+export const getIndexStrikeStep = (symbolOrKey: string): number => {
+  const s = String(symbolOrKey || '').toUpperCase();
+  if (s.includes('BANKEX') || s.includes('SENSEX') || s.includes('BANK')) return 100;
+  if (s.includes('MID SELECT') || s.includes('MIDCP') || s.includes('MIDCAP')) return 25;
+  return 50;
+};
+
+/**
+ * Matches an open position against a scan index without falling into the
+ * `NIFTY 50` vs `NIFTY BANK` / `NIFTY FIN SERVICE` prefix collision trap.
+ */
+export const isPositionForIndex = (
+  pos: { underlyingInstrumentKey?: string; instrumentKey?: string; symbol?: string },
+  idx: { key: string; symbol?: string },
+): boolean => {
+  if (!pos || !idx) return false;
+  if (pos.underlyingInstrumentKey && pos.underlyingInstrumentKey === idx.key) {
+    return true;
+  }
+  const resolved = getUnderlyingOptionInstrumentKey(pos.symbol || pos.instrumentKey || '');
+  return Boolean(resolved && resolved === idx.key);
+};
+

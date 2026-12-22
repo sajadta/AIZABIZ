@@ -10,6 +10,7 @@ import { calculateTradeCharges } from '../../../../../src/utils/indicators';
 import { fetchLiveUpstoxCharges } from '../../../../lib/charges';
 import { computeOptionStopLossPlan } from '../stopLoss';
 import { getPaperInitialCapital } from '../../../persistence';
+import { computePaperNetRealizedPnL } from '../../entryScan/capitalSizing';
 
 export interface OptionPositionAccounting {
   qty: number;
@@ -38,10 +39,10 @@ export async function resolveOptionPositionAccounting(
       : Math.max(
           500,
           getPaperInitialCapital() +
-            paperTradeHistory.reduce(
-              (sum: number, t: any) => sum + (t.netRealizedPnL || t.realizedPnL || 0),
-              0,
-            ),
+            computePaperNetRealizedPnL({
+              paperBalanceResetAt: Number(botConfig.paperBalanceResetAt || 0),
+              paperTradeHistory,
+            }),
         );
   const isSmallCapitalSafeZone = liveOrPaperCapital <= 4000;
 
@@ -55,6 +56,7 @@ export async function resolveOptionPositionAccounting(
     qty,
     true,
     Math.max(ltp, pos.highestLTP || ltp),
+    pos.instrumentKey || pos.symbol,
   ).roundTripCharges;
   try {
     const liveChg = await fetchLiveUpstoxCharges(

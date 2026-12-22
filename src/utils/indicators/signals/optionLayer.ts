@@ -34,7 +34,8 @@ export const applyOptionLayer = ({
         ? 'CE'
         : 'PE';
 
-  if (optionMetrics) {
+  const hasRealOptionQuote = Boolean(optionMetrics && Number(optionMetrics.ltp || 0) > 0);
+  if (hasRealOptionQuote && optionMetrics) {
     const absDelta = Math.abs(optionMetrics.delta ?? 0.5);
     const optGamma = Math.abs(optionMetrics.gamma ?? 0.0012);
     const optTheta = Math.abs(optionMetrics.theta ?? 8);
@@ -42,7 +43,7 @@ export const applyOptionLayer = ({
     const thetaDecayRatio = optTheta / optLtpRef;
 
     const availCapOpt = Number(optionMetrics.availableCapital || 0);
-    const isSmallOrMicroCapOpt = availCapOpt > 0 && availCapOpt <= 3500;
+    const isSmallOrMicroCapOpt = availCapOpt > 0 && availCapOpt <= 6500;
 
     // 1. Delta (Δ): Directional speed sweet spot (0.45 to 0.75); compact/micro capital tiers allow liquid 0.02–0.44 strikes verified for net profit
     if (absDelta >= 0.45 && absDelta <= 0.75) {
@@ -69,11 +70,11 @@ export const applyOptionLayer = ({
 
     // 3. Theta (Θ): Protect against rapid time-decay traps when volume/velocity is low
     if (
-      thetaDecayRatio > 0.22 &&
-      rvol < (isSmallOrMicroCapOpt ? 0.75 : 1.2) &&
+      thetaDecayRatio > 0.2 &&
+      rvol < (isSmallOrMicroCapOpt ? 0.85 : 1.2) &&
       !(isSmallOrMicroCapOpt && optLtpRef < 15)
     ) {
-      const thetaPenalty = isSmallOrMicroCapOpt ? 4 : 15;
+      const thetaPenalty = isSmallOrMicroCapOpt ? 6 : 15;
       bullishPoints -= thetaPenalty;
       bearishPoints -= thetaPenalty;
     }
@@ -87,10 +88,15 @@ export const applyOptionLayer = ({
       else bearishPoints += 4;
     }
 
-    // 5. Put-Call Ratio (PCR) & Option Volume
+    // 5. Put-Call Ratio (PCR): Require clear directional lean (>1.12 Put-writing floor for CE, <0.88 Call-writing cap for PE)
     if (optionMetrics.pcr) {
-      if (effectiveOptDir === 'CE' && optionMetrics.pcr >= 0.95) bullishPoints += 5;
-      if (effectiveOptDir === 'PE' && optionMetrics.pcr <= 1.05) bearishPoints += 5;
+      if (effectiveOptDir === 'CE') {
+        if (optionMetrics.pcr >= 1.12) bullishPoints += 5;
+        else if (optionMetrics.pcr <= 0.72) bullishPoints -= 5;
+      } else {
+        if (optionMetrics.pcr <= 0.88) bearishPoints += 5;
+        else if (optionMetrics.pcr >= 1.35) bearishPoints -= 5;
+      }
     }
 
     // 6. OI Change & Order Book Bid/Ask Imbalance Analysis
@@ -101,13 +107,15 @@ export const applyOptionLayer = ({
         oiChg < 0
           ? `Call Short Covering + RVOL ${rvol}x Surge`
           : `Long Buildup + Put Writing Floor (RVOL ${rvol}x)`;
-      if (bidAskRatio >= 1.05) bullishPoints += 5;
+      if (bidAskRatio >= 1.08) bullishPoints += 5;
+      else if (bidAskRatio > 0 && bidAskRatio < 0.7) bullishPoints -= 8;
     } else {
       oiBuildupDesc =
         oiChg < 0
           ? `Put Short Covering + RVOL ${rvol}x Surge`
           : `Bearish Put Buildup + Call Writing Wall (RVOL ${rvol}x)`;
-      if (bidAskRatio >= 1.05) bearishPoints += 5;
+      if (bidAskRatio >= 1.08) bearishPoints += 5;
+      else if (bidAskRatio > 0 && bidAskRatio < 0.7) bearishPoints -= 8;
     }
   }
 

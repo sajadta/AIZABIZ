@@ -74,6 +74,7 @@ export function reanalyzeVerifiedSignal(params: ReanalyzeSignalParams): Reanalyz
     effectiveCapital,
     true,
     5,
+    chosenOptSymbol || idxKey,
   );
   const affordableLots = Math.max(lotAffordability.affordableLots, bestCandidate.possibleLots || 1);
 
@@ -126,7 +127,11 @@ export function reanalyzeVerifiedSignal(params: ReanalyzeSignalParams): Reanalyz
     },
   );
 
-  if (signal && bestCandidate?.instrumentKey) {
+  if (
+    signal &&
+    bestCandidate?.instrumentKey &&
+    (signal.signalType === 'BUY' || signal.signalType === 'SELL')
+  ) {
     signal.instrumentKey = bestCandidate.instrumentKey;
     verifiedRealOptionStrike = true;
     if (lotSz > 0) {

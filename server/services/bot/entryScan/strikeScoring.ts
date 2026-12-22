@@ -27,6 +27,10 @@ export interface StrikeScoringInput {
   iv: number;
   volume: number;
   oi: number;
+  gamma?: number;
+  theta?: number;
+  oiChange?: number;
+  bidAskRatio?: number;
   closePrice: number;
   distRatio: number;
   isSmallCapitalAccount: boolean;
@@ -59,6 +63,10 @@ export const scoreStrikeCandidate = (input: StrikeScoringInput): StrikeScoringRe
     iv,
     volume,
     oi,
+    gamma = 0,
+    theta = 0,
+    oiChange = 0,
+    bidAskRatio = 1,
     closePrice,
     distRatio,
     isSmallCapitalAccount,
@@ -162,11 +170,40 @@ export const scoreStrikeCandidate = (input: StrikeScoringInput): StrikeScoringRe
     return { score, skip: true, cheapestSkippedStrikeForCap };
   }
 
+  // Crisp lower-premium sweet spot (₹28–₹165 & <= ₹5,200 lot outlay) for higher ROI & parallel slots
+  if (ltp >= 28 && ltp <= 165 && totalRequiredWithBrokerage <= 5200) {
+    score += 95;
+  } else if (ltp > 340) {
+    score -= 140;
+  } else if (ltp > 260) {
+    score -= 75;
+  }
+
+  // Capital-concentration penalty: prevent a single lot from locking >80% of a <= ₹25k account
+  if (
+    effectiveCapital > 0 &&
+    effectiveCapital <= 25000 &&
+    totalRequiredWithBrokerage > effectiveCapital * 0.8
+  ) {
+    score -= 250;
+  }
+
   if (absDelta >= 0.46 && absDelta <= 0.65) {
     score += 150;
   } else if (absDelta >= 0.42) {
     score += 60;
   }
+
+  // Gamma acceleration & daily Theta decay %
+  if (Math.abs(gamma) >= 0.0012 && absDelta >= 0.44) score += 35;
+  const dailyThetaPct = ltp > 0 ? (Math.abs(theta) / ltp) * 100 : 0;
+  if (dailyThetaPct > 0 && dailyThetaPct <= 8) score += 25;
+  else if (dailyThetaPct > 20) score -= 45;
+
+  // Live Bid/Ask book pressure & OI Change momentum
+  if (bidAskRatio >= 1.12) score += 30;
+  else if (bidAskRatio > 0 && bidAskRatio < 0.72) score -= 45;
+  if (oiChange < -2500) score += 25;
 
   if (bidAskSpreadPct <= 0.8) score += 40;
   else if (bidAskSpreadPct <= 1.5) score += 20;

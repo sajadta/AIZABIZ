@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { UpstoxApiConfig } from '../../types';
+import { apiFetch } from '../../utils/terminalAuth';
 
 export interface UpstoxModalConfigSyncParams {
   isOpen: boolean;
@@ -98,22 +99,18 @@ export function useUpstoxModalConfigSync({
       setProxyUrlInput,
       setContainerIp,
       setProxyError,
-      setSavedMobile,
       setLiveHoldingsCount,
     } = unstableRef.current;
     if (isOpen) {
       setApiKey(config.apiKey || defaultApiKey);
       setApiSecret(
-        config.apiSecret && config.apiSecret !== '••••••••' ? config.apiSecret : defaultApiSecret,
+        config.apiSecret && config.apiSecret !== '••••••••'
+          ? config.apiSecret
+          : config.hasApiSecret
+            ? '••••••••'
+            : defaultApiSecret,
       );
-      let localTok = config.accessToken || '';
-      if (!localTok) {
-        try {
-          localTok = localStorage.getItem('upstox_daily_token') || '';
-        } catch {
-          /* ignored */
-        }
-      }
+      const localTok = config.accessToken || '';
       setAccessToken(localTok);
       if (localTok.length > 30) {
         setActiveTab('DAILY_TOKEN');
@@ -130,8 +127,8 @@ export function useUpstoxModalConfigSync({
 
       let cancelled = false;
       Promise.allSettled([
-        fetch('/api/market/config', { headers: reqHeaders }).then((r) => r.json()),
-        fetch('/api/market/proxy-status').then((pr) => pr.json()),
+        apiFetch('/api/market/config', { headers: reqHeaders }).then((r) => r.json()),
+        apiFetch('/api/market/proxy-status').then((pr) => pr.json()),
       ]).then(([cfgRes, proxyRes]) => {
         if (cancelled) return;
         const data = cfgRes.status === 'fulfilled' ? cfgRes.value : null;
@@ -139,7 +136,12 @@ export function useUpstoxModalConfigSync({
 
         if (pData && pData.success) {
           setIsFixedProxyActive(Boolean(pData.isProxyActive));
-          if (typeof pData.configuredProxy === 'string') setProxyUrlInput(pData.configuredProxy);
+          if (
+            typeof pData.configuredProxy === 'string' &&
+            !pData.configuredProxy.includes('••••••••')
+          ) {
+            setProxyUrlInput(pData.configuredProxy);
+          }
           if (pData.containerIp && pData.containerIp !== 'Detecting...') {
             setContainerIp(pData.containerIp);
           }
@@ -151,22 +153,16 @@ export function useUpstoxModalConfigSync({
 
         if (!data) return;
 
-        if (
-          data.mobile &&
-          String(data.mobile).length === 10 &&
-          String(data.mobile) !== '0000000000'
-        ) {
-          setSavedMobile(String(data.mobile));
-          try {
-            localStorage.setItem('upstox_saved_mobile', String(data.mobile));
-          } catch {
-            /* ignored */
-          }
+        if (data.apiKey) {
+          setApiKey(String(data.apiKey));
         }
-        if (data.apiSecret && data.apiSecret !== '••••••••') {
-          setApiSecret(String(data.apiSecret));
+        if (data.hasApiSecret) {
+          setApiSecret('••••••••');
         }
-        if (data.serverSecondaryIp && data.serverSecondaryIp !== '34.180.11.27') {
+        if (typeof data.redirectUri === 'string' && data.redirectUri.trim() !== '') {
+          setRedirectUri(data.redirectUri.trim());
+        }
+        if (data.serverSecondaryIp) {
           setContainerIp(data.serverSecondaryIp);
         }
         if (typeof data.holdingsCount === 'number') {
@@ -175,9 +171,26 @@ export function useUpstoxModalConfigSync({
         const resolvedFixedProxy =
           pData && pData.success ? Boolean(pData.isProxyActive) : Boolean(data.isFixedProxyActive);
 
+        const sharedMeta: Partial<UpstoxApiConfig> = {
+          hasApiKey: Boolean(data.hasApiKey),
+          hasApiSecret: Boolean(data.hasApiSecret),
+          hasPin: Boolean(data.hasPin),
+          hasTotpSecret: Boolean(data.hasTotpSecret),
+          hasMobile: Boolean(data.hasMobile),
+          maskedMobile: data.maskedMobile || '',
+          redirectUri: typeof data.redirectUri === 'string' && data.redirectUri.trim() ? data.redirectUri.trim() : undefined,
+          serverOutboundIp: data.serverOutboundIp || undefined,
+          serverSecondaryIp: data.serverSecondaryIp || undefined,
+          actualDetectedIp: data.actualDetectedIp || undefined,
+          isFixedProxyActive: resolvedFixedProxy,
+          proxyError: (pData?.lastError ?? data.proxyError) || '',
+          lastWebhookDiagnostic: data.lastWebhookDiagnostic || '',
+        };
+
         if (data.isConnected && data.accessToken) {
           setAccessToken(data.accessToken);
           onSaveConfig({
+            ...sharedMeta,
             accessToken: data.accessToken,
             isConnected: true,
             userName: data.userName || '',
@@ -194,32 +207,31 @@ export function useUpstoxModalConfigSync({
             holdingsCount: typeof data.holdingsCount === 'number' ? data.holdingsCount : undefined,
             tokenGeneratedAt: data.tokenGeneratedAt || undefined,
             tokenExpiresAt: data.tokenExpiresAt || undefined,
-            serverOutboundIp: data.serverOutboundIp || undefined,
-            serverSecondaryIp: data.serverSecondaryIp || undefined,
-            actualDetectedIp: data.actualDetectedIp || undefined,
-            isFixedProxyActive: resolvedFixedProxy,
-            proxyError: (pData?.lastError ?? data.proxyError) || '',
             todayTokenValid: true,
           });
-        } else if (data.tokenExpired && !localTok) {
+        } else {
           onSaveConfig({
-            isConnected: false,
-            availableMargin: 0,
-            settledCash: 0,
-            deliverySellCredit: 0,
-            usedMargin: 0,
-            utilizedMargin: 0,
-            payin: 0,
-            payout: 0,
-            totalBalance: 0,
-            isFixedProxyActive: resolvedFixedProxy,
-            todayTokenValid: false,
+            ...sharedMeta,
+            ...(data.tokenExpired && !localTok
+              ? {
+                  isConnected: false,
+                  availableMargin: 0,
+                  settledCash: 0,
+                  deliverySellCredit: 0,
+                  usedMargin: 0,
+                  utilizedMargin: 0,
+                  payin: 0,
+                  payout: 0,
+                  totalBalance: 0,
+                  todayTokenValid: false,
+                }
+              : {}),
           });
         }
       });
 
       const proxyPollInterval = setInterval(() => {
-        fetch('/api/market/proxy-status')
+        apiFetch('/api/market/proxy-status')
           .then((pr) => pr.json())
           .then((pData) => {
             if (!cancelled && pData && pData.success) {
@@ -238,5 +250,12 @@ export function useUpstoxModalConfigSync({
         clearInterval(proxyPollInterval);
       };
     }
-  }, [isOpen, config.apiKey, config.apiSecret, config.accessToken, config.redirectUri]);
+  }, [
+    isOpen,
+    config.apiKey,
+    config.apiSecret,
+    config.hasApiSecret,
+    config.accessToken,
+    config.redirectUri,
+  ]);
 }

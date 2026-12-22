@@ -1,6 +1,6 @@
 // Layers 1-10 of the confluence engine: trend, momentum, volume, volatility and
 // candle-anatomy scoring plus the ADX sideways-chop veto.
-import type { CandleData, IndicatorReadings } from '../../../types';
+import type { CandleData, IndicatorReadings, StrategyKey } from '../../../types';
 import { evaluateVolumeRegime } from './volumeRegime';
 
 export interface CoreScoringParams {
@@ -16,6 +16,7 @@ export interface CoreScoringParams {
   adxValue: number;
   atr14: number;
   currentLtp: number;
+  strategy?: StrategyKey;
 }
 
 export interface CoreScoringResult {
@@ -41,6 +42,7 @@ export function applyCoreScoring(params: CoreScoringParams): CoreScoringResult {
     adxValue,
     atr14,
     currentLtp,
+    strategy = 'PROFIT_MAX_100_PERCENT_MATRIX',
   } = params;
 
   let bullishPoints = 0;
@@ -74,11 +76,16 @@ export function applyCoreScoring(params: CoreScoringParams): CoreScoringResult {
     bearishPoints += 14; // Healthy downtrend pullback zone
   }
 
-  // 4. MACD (Acceleration) - 15 Points
-  if (readings.macd.cross === 'BULLISH' || macdHist > 0 || macdHist > prevMacdHist)
-    bullishPoints += 15;
-  if (readings.macd.cross === 'BEARISH' || macdHist < 0 || macdHist < prevMacdHist)
-    bearishPoints += 15;
+  // 4. MACD (Acceleration) - 15 Points (mutually exclusive directional sign/slope)
+  if (macdHist > 0) {
+    bullishPoints += macdHist >= prevMacdHist || readings.macd.cross === 'BULLISH' ? 15 : 7;
+  } else if (macdHist < 0) {
+    bearishPoints += macdHist <= prevMacdHist || readings.macd.cross === 'BEARISH' ? 15 : 7;
+  } else if (macdHist > prevMacdHist) {
+    bullishPoints += 10;
+  } else if (macdHist < prevMacdHist) {
+    bearishPoints += 10;
+  }
 
   // 5. VWAP (Intraday Institutional Average) - 10 Points
   if (readings.vwap.position === 'ABOVE') bullishPoints += 10;
@@ -155,6 +162,39 @@ export function applyCoreScoring(params: CoreScoringParams): CoreScoringResult {
     bullishPoints -= 6;
     bearishPoints -= 6;
   }
+
+  // 10.5 Genuine Strategy-Specific Weighting
+  if (strategy === 'SUPERTREND_EMA_CONFLUENCE') {
+    if (readings.supertrend.signal === 'BUY' && readings.emaCross.signal === 'BULLISH' && ema9 > ema21) {
+      bullishPoints += 10;
+    } else if (readings.supertrend.signal === 'BUY' && readings.emaCross.signal === 'BEARISH') {
+      bullishPoints -= 14;
+    }
+    if (readings.supertrend.signal === 'SELL' && readings.emaCross.signal === 'BEARISH' && ema9 < ema21) {
+      bearishPoints += 10;
+    } else if (readings.supertrend.signal === 'SELL' && readings.emaCross.signal === 'BULLISH') {
+      bearishPoints -= 14;
+    }
+  } else if (strategy === 'RSI_MOMENTUM_BREAKOUT') {
+    if (rsi >= 58 && rsi <= 78 && rvol >= 1.2 && macdHist > 0) {
+      bullishPoints += 12;
+    }
+    if (rsi <= 42 && rsi >= 22 && rvol >= 1.2 && macdHist < 0) {
+      bearishPoints += 12;
+    }
+    if (rsi > 45 && rsi < 55 && rvol < 1.15) {
+      bullishPoints -= 14;
+      bearishPoints -= 14;
+    }
+  } else if (strategy === 'VWAP_INSTITUTIONAL_REVERSION') {
+    if (readings.vwap.position === 'ABOVE') bullishPoints += 8;
+    else bearishPoints += 8;
+    const isVwapBounce = rsi <= 38 && last.close > last.open && currentLtp >= prev.close;
+    const isVwapFade = rsi >= 62 && last.close < last.open && currentLtp <= prev.close;
+    if (isVwapBounce) bullishPoints += 10;
+    if (isVwapFade) bearishPoints += 10;
+  }
+
   return {
     bullishPoints,
     bearishPoints,

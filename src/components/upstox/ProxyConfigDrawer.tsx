@@ -83,8 +83,8 @@ export const ProxyConfigDrawer: React.FC<ProxyConfigDrawerProps> = ({
       </span>
       <span className="block text-slate-400 text-[10px]">
         {language === 'ml'
-          ? 'GCP SOCKS5 (34.180.11.27:1080) ഡിഫോൾട്ടായി ക്രമീകരിച്ചിരിക്കുന്നു. ആവശ്യമെങ്കിൽ മറ്റൊരു socks5:// അല്ലെങ്കിൽ http:// പ്രോക്സി URL ഇവിടെ നൽകി സേവ് ചെയ്യാം.'
-          : 'GCP SOCKS5 (34.180.11.27:1080) is configured by default. You may enter any custom socks5:// or http:// proxy URL here and click Save & Test.'}
+          ? 'സ്റ്റാറ്റിക് IP റൂട്ടിംഗിനായി നിങ്ങളുടെ socks5:// അല്ലെങ്കിൽ http:// പ്രോക്സി URL ഇവിടെ നൽകി സേവ് ചെയ്ത് ടെസ്റ്റ് ചെയ്യാം.'
+          : 'Enter your socks5:// or http:// static proxy URL above and click Save & Test to verify static IP routing.'}
       </span>
     </div>
   </div>

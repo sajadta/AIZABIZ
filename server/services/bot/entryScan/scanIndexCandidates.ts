@@ -8,7 +8,11 @@ import {
   calculateAffordableLotsWithBrokerage,
 } from '../../../../src/utils/indicators';
 import { resilientFetchJson } from '../../../lib/http';
-import { getDynamicLotSize, lotSizeCache } from '../../../lib/instruments';
+import {
+  getIndexStrikeStep,
+  isPositionForIndex,
+  lotSizeCache,
+} from '../../../lib/instruments';
 import {} from '../../../lib/optionTradeRules';
 import { loadIntradayCandles } from './intradayCandles';
 import { isStrikeChurnBlocked } from './strikeAntiChurn';
@@ -20,21 +24,30 @@ import { selectOptionStrike } from './selectOptionStrike';
 import { applyCrossIndexVeto } from './crossIndexVeto';
 import { buildIndexScanRow } from './indexScanRow';
 import { sizeOptionEntry } from './entrySizing';
+import type { ScanIndex } from './scanIndices';
+import type { SizedOptionCandidate } from './tradeTypes';
+import { getTodayIstDateString, formatIstTimeString } from '../../../lib/history/timeUtils';
+import {
+  buildCapitalShortfallLogMessage,
+  shouldEmitThrottledLog,
+} from './scanVisibility';
 
-let lastCapitalShortfallLogMs = 0;
+const lastCapitalShortfallLogBySymbol: Record<string, number> = {};
 
 export interface ScanIndexCandidatesParams {
   token: string;
-  scanIndices: any[];
+  scanIndices: ScanIndex[];
   activePositions: any[];
   activeSessionTrades: any[];
   liveQuotesMap: any;
   effectiveCapital: number;
+  remainingConcurrentSlots?: number;
+  allowShortfallLog?: boolean;
   isDailyTradeLimitReached: boolean;
   isInPostExitCooldown: boolean;
   isTradingDay: boolean;
   isTradingHours: boolean;
-  marketAlphaCandidates: any[];
+  marketAlphaCandidates: SizedOptionCandidate[];
   currentTickMultiIndexComparison: any[];
 }
 
@@ -46,6 +59,8 @@ export async function scanIndexCandidates(params: ScanIndexCandidatesParams): Pr
     activeSessionTrades,
     liveQuotesMap,
     effectiveCapital,
+    remainingConcurrentSlots = 1,
+    allowShortfallLog = true,
     isDailyTradeLimitReached,
     isInPostExitCooldown,
     isTradingDay,
@@ -56,7 +71,7 @@ export async function scanIndexCandidates(params: ScanIndexCandidatesParams): Pr
 
   for (const idx of scanIndices) {
     const today = new Date();
-    const toDate = today.toISOString().split('T')[0];
+    const toDate = getTodayIstDateString(today.getTime());
 
     try {
       let verifiedRealOptionStrike = false;
@@ -77,7 +92,7 @@ export async function scanIndexCandidates(params: ScanIndexCandidatesParams): Pr
         if (token && !globalLiveQuotes[idx.key]?.last_price) {
           try {
             const qData: any = await resilientFetchJson(
-              `https://api.upstox.com/v2/market-quote/quotes?instrument_key=${encodeURIComponent(idx.key)}`,
+              `https://api.upstox.com/v2/market-quote/ltp?instrument_key=${encodeURIComponent(idx.key)}`,
               {
                 headers: {
                   Authorization: `Bearer ${token}`,
@@ -85,11 +100,13 @@ export async function scanIndexCandidates(params: ScanIndexCandidatesParams): Pr
                   'Api-Version': '2.0',
                 },
               },
-              1,
-              4000,
+              0,
+              3500,
             );
-            if (qData?.data?.[idx.key]?.last_price) {
-              liveLtp = qData.data[idx.key].last_price;
+            const item: any = qData?.data?.[idx.key] || Object.values(qData?.data || {})[0];
+            if (item?.last_price) {
+              liveLtp = item.last_price;
+              globalLiveQuotes[idx.key] = { ...(globalLiveQuotes[idx.key] || {}), ...item };
             }
           } catch {
             // Ignored
@@ -114,6 +131,9 @@ export async function scanIndexCandidates(params: ScanIndexCandidatesParams): Pr
             13.8,
         );
 
+        const idxStrikeStep = getIndexStrikeStep(idx.symbol);
+        const cachedLotSz =
+          lotSizeCache[idx.key]?.lotSize || lotSizeCache[idx.symbol.toUpperCase()]?.lotSize;
         let signal = analyzeTradingSignals(
           idx.symbol,
           idx.symbol,
@@ -123,19 +143,21 @@ export async function scanIndexCandidates(params: ScanIndexCandidatesParams): Pr
           botConfig.selectedStrategy as any,
           undefined,
           {
-            strikePrice: Math.round(liveLtp / 50) * 50,
+            strikePrice: Math.round(liveLtp / idxStrikeStep) * idxStrikeStep,
             optionType: corporateHeavyweightScore < 0 ? 'PE' : 'CE',
             ltp: 0,
             expiry: 'Current Weekly',
-            lotSize: idx.symbol.includes('BANK')
-              ? 30
-              : idx.symbol.includes('SENSEX')
-                ? 20
-                : idx.symbol.includes('FIN')
-                  ? 60
-                  : idx.symbol.includes('MID')
-                    ? 120
-                    : 65,
+            lotSize:
+              cachedLotSz ||
+              (idx.symbol.includes('BANK')
+                ? 30
+                : idx.symbol.includes('SENSEX')
+                  ? 20
+                  : idx.symbol.includes('FIN')
+                    ? 60
+                    : idx.symbol.includes('MID')
+                      ? 120
+                      : 65),
             corporateHeavyweightScore,
             corporateHeavyweightSummary,
             globalMacroAlignment,
@@ -204,18 +226,27 @@ export async function scanIndexCandidates(params: ScanIndexCandidatesParams): Pr
           cheapestSkippedStrikeForCap.totalRequiredWithBrokerage > effectiveCapital,
         );
         if (
+          allowShortfallLog &&
           isCapitalShortfallBlocked &&
-          idx.symbol === 'NIFTY 50' &&
-          Date.now() - lastCapitalShortfallLogMs >= 180000
+          shouldEmitThrottledLog(
+            lastCapitalShortfallLogBySymbol,
+            idx.symbol,
+            Date.now(),
+            300_000,
+          )
         ) {
-          lastCapitalShortfallLogMs = Date.now();
-          const reqAmt = Math.round(cheapestSkippedStrikeForCap.totalRequiredWithBrokerage);
-          const capTag =
-            botConfig.mode === 'UPSTOX_LIVE' ? 'CAPITAL & BROKERAGE SHIELD' : 'PAPER CAPITAL GUARD';
           botLogs.unshift({
-            id: Date.now().toString(),
-            time: new Date().toLocaleTimeString(),
-            message: `[${capTag}] ⚠️ ${idx.symbol} മികച്ച സ്ട്രൈക്കിന് (${cheapestSkippedStrikeForCap.strikePrice} ${cheapestSkippedStrikeForCap.optType} @ ₹${cheapestSkippedStrikeForCap.ltp}) 1 Lot + ബ്രോക്കറേജ് (₹72) ഉൾപ്പെടെ ₹${reqAmt.toLocaleString('en-IN')} വേണം — നിലവിലെ ബാലൻസ് ₹${effectiveCapital.toFixed(2)} മാത്രമാണ്. ബ്രോക്കറേജ് നഷ്ടം വരുന്ന വിലകുറഞ്ഞ Deep-OTM ട്രേഡുകൾ ബ്ലോക്ക് ചെയ്ത് പണം സംരക്ഷിച്ചു.`,
+            id: `${Date.now()}-${idx.symbol}`,
+            time: formatIstTimeString(),
+            message: buildCapitalShortfallLogMessage({
+              mode: botConfig.mode,
+              symbol: idx.symbol,
+              strikePrice: cheapestSkippedStrikeForCap.strikePrice,
+              optType: cheapestSkippedStrikeForCap.optType,
+              ltp: cheapestSkippedStrikeForCap.ltp,
+              requiredCash: cheapestSkippedStrikeForCap.totalRequiredWithBrokerage,
+              availableCash: effectiveCapital,
+            }),
             type: 'WARN',
           });
           if (botLogs.length > 200) botLogs.length = 200;
@@ -235,17 +266,20 @@ export async function scanIndexCandidates(params: ScanIndexCandidatesParams): Pr
         });
         currentTickMultiIndexComparison.push(idxScanItem);
 
-        const isUnderlyingAlreadyOpen = activePositions.some(
-          (p: any) =>
-            p.underlyingInstrumentKey === idx.key ||
-            (p.symbol && p.symbol.startsWith(idx.symbol.split(' ')[0])),
+        const isUnderlyingAlreadyOpen = activePositions.some((p: any) =>
+          isPositionForIndex(p, idx),
         );
+
+        const minConfiguredConfidence = Math.max(0, Number(botConfig.minConfidence ?? 0));
+        const passesConfidenceGate =
+          minConfiguredConfidence <= 0 ||
+          Number(signal?.confidenceScore || 0) >= minConfiguredConfidence;
 
         if (
           !isUnderlyingAlreadyOpen &&
           !botConfig.dailyLossLocked &&
           !isDailyTradeLimitReached &&
-          !isInPostExitCooldown &&
+          (!isInPostExitCooldown || Number(signal?.confidenceScore || 0) >= 75) &&
           isTradingDay &&
           isTradingHours &&
           verifiedRealOptionStrike &&
@@ -257,7 +291,7 @@ export async function scanIndexCandidates(params: ScanIndexCandidatesParams): Pr
             (signal.signalType === 'BUY'
               ? signal.mtfConfirmation?.timeframe15m === 'BULLISH'
               : signal.mtfConfirmation?.timeframe15m === 'BEARISH')) &&
-          signal.confidenceScore >= Math.max(78, Number(botConfig.minConfidence || 78))
+          passesConfidenceGate
         ) {
           const optionSymbol = signal.symbol;
           const optionPrice = Number(signal.price || 0);
@@ -272,6 +306,7 @@ export async function scanIndexCandidates(params: ScanIndexCandidatesParams): Pr
             optionPrice,
             optInstrumentKey,
             effectiveCapital,
+            remainingConcurrentSlots,
             activeSessionTrades,
           });
           if (!candidate) continue;

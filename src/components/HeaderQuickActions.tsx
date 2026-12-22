@@ -1,7 +1,7 @@
 // Header quick-action cluster: Upstox token status, alerts, sound, install and
 // language toggles.
 import React from 'react';
-import { BellRing, Smartphone, Volume2, VolumeX, Globe, ShieldCheck, Key } from 'lucide-react';
+import { BellRing, Smartphone, Volume2, VolumeX, Globe, ShieldCheck, Key, Lock } from 'lucide-react';
 import type { Language, UpstoxApiConfig } from '../types';
 import type { translations } from '../translations';
 
@@ -14,6 +14,7 @@ interface HeaderQuickActionsProps {
   onOpenApiSettings: () => void;
   onOpenAlerts: () => void;
   onOpenAndroidModal: () => void;
+  onLockTerminal?: () => void;
   t: (typeof translations)['en'];
 }
 
@@ -26,6 +27,7 @@ export const HeaderQuickActions: React.FC<HeaderQuickActionsProps> = ({
   onOpenApiSettings,
   onOpenAlerts,
   onOpenAndroidModal,
+  onLockTerminal,
   t,
 }) => (
   <>
@@ -95,6 +97,18 @@ export const HeaderQuickActions: React.FC<HeaderQuickActionsProps> = ({
       >
         <Smartphone className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
       </button>
+
+      {/* Security Lock Button */}
+      {onLockTerminal && (
+        <button
+          id="btn-lock-terminal"
+          onClick={onLockTerminal}
+          className="w-8 h-8 sm:w-11 sm:h-11 min-w-[32px] sm:min-w-[40px] shrink-0 flex items-center justify-center rounded-lg sm:rounded-xl border border-slate-800 bg-slate-900 text-amber-400 hover:text-amber-300 hover:bg-slate-800 active:scale-95 transition touch-manipulation"
+          title={language === 'ml' ? 'ടെർമിനൽ ലോക്ക് ചെയ്യുക' : 'Lock Terminal'}
+        >
+          <Lock className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+        </button>
+      )}
 
       {/* Language Toggle */}
       <button

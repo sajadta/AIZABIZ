@@ -9,11 +9,11 @@ export function getConfiguredProxyUrl(): string {
     return '';
   }
   const cfgVal = typeof raw === 'string' ? raw.trim() : '';
-  if (cfgVal && !cfgVal.includes('8.234.113.241')) {
+  if (cfgVal) {
     return cfgVal;
   }
   const envVal = (process.env.UPSTOX_PROXY_URL || '').trim();
-  if (envVal && !envVal.includes('8.234.113.241')) {
+  if (envVal) {
     return envVal;
   }
   return DEFAULT_SOCKS5_PROXY_URL;

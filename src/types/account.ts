@@ -27,6 +27,15 @@ export interface UpstoxApiConfig {
   holdingsCount?: number;
   isFixedProxyActive?: boolean;
   proxyError?: string;
+  hasApiKey?: boolean;
+  hasApiSecret?: boolean;
+  hasPin?: boolean;
+  hasMobile?: boolean;
+  maskedMobile?: string;
+  maskedProxyUrl?: string;
+  hasTotpSecret?: boolean;
+  totpSecret?: string;
+  lastWebhookDiagnostic?: string;
 }
 
 export interface GeminiMarketAnalysis {

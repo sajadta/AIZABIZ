@@ -27,7 +27,8 @@ export async function resilientFetch(
         return response;
       }
       if ((response.status === 429 || response.status >= 500) && attempt < retries) {
-        await new Promise((r) => setTimeout(r, 200 * (attempt + 1)));
+        const delayMs = response.status === 429 ? 900 * (attempt + 1) : 250 * (attempt + 1);
+        await new Promise((r) => setTimeout(r, delayMs));
         continue;
       }
       return response;

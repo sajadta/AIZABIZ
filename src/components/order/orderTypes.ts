@@ -28,6 +28,7 @@ export interface OrderModalProps {
   defaultTarget?: number;
   availableMargin?: number;
   maxCapitalPerTrade?: number;
+  accessToken?: string;
   mode: ExecutionMode;
   onPlaceOrder: (orderData: {
     symbol: string;

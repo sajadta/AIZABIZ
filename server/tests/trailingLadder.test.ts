@@ -52,3 +52,46 @@ test('computeTrailingStopLadder uses lower net triggers for micro-capital option
   const full = computeTrailingStopLadder({ ...base, isMicroDeployedOpt: false, posNetPnL: 50 });
   assert.ok(micro >= full, `micro ${micro} should lock at least as much as full ${full}`);
 });
+
+test('computeTrailingStopLadder locks substantial profit in the 14-22% rally band and tightens on peak exhaustion', () => {
+  const midRally = computeTrailingStopLadder({
+    ...base,
+    peakGainPct: 18,
+    peakLtp: 118,
+    ltp: 118,
+    posNetPnL: 850,
+  });
+  assert.ok(midRally > 105, `expected mid-rally lock > 105 (not frozen at breakeven), got ${midRally}`);
+
+  const exhausted = computeTrailingStopLadder({
+    ...base,
+    peakGainPct: 18,
+    peakLtp: 118,
+    ltp: 116,
+    posNetPnL: 750,
+    isPeakExhaustion: true,
+    dynamicPeakPullbackPct: 2.2,
+  });
+  assert.ok(exhausted >= 115, `expected tight peak-exhaustion lock >= 115, got ${exhausted}`);
+});
+
+test('computeTrailingStopLadder uses rupee peakNetProfit to ratchet high-premium options even below 12%', () => {
+  const highPremiumSl = computeTrailingStopLadder({
+    staticStopLossPrice: 332,
+    isMicroDeployedOpt: false,
+    avgOptionAtr: 6,
+    ltp: 428.7,
+    buyPrice: 395.5,
+    posNetPnL: 580,
+    peakNetProfit: 650,
+    peakGainPct: 9.0,
+    peakLtp: 428.7,
+    breakEvenWithBrokerage: 398.5,
+    minZeroLossPrice: 401.0,
+  });
+  assert.ok(
+    highPremiumSl >= 412,
+    `expected rupee-aware ratchet >= 412 instead of stalling near 401, got ${highPremiumSl}`,
+  );
+});
+

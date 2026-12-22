@@ -43,19 +43,18 @@ export const UpstoxConnectionCard: React.FC<UpstoxConnectionCardProps> = ({
   language,
 }) => {
   const liveContainerIp =
-    (containerIp && containerIp !== 'Detecting...' && containerIp !== '34.180.11.27'
-      ? containerIp
-      : '') ||
-    (config.serverSecondaryIp && config.serverSecondaryIp !== '34.180.11.27'
-      ? config.serverSecondaryIp
-      : '') ||
+    (containerIp && containerIp !== 'Detecting...' ? containerIp : '') ||
+    config.actualDetectedIp ||
+    config.serverSecondaryIp ||
     'Detecting...';
   const copyIpList = Array.from(
-    new Set([
-      '34.180.11.27',
-      '34.34.254.178',
-      ...(liveContainerIp && liveContainerIp !== 'Detecting...' ? [liveContainerIp] : []),
-    ]),
+    new Set(
+      [
+        config.serverOutboundIp,
+        config.serverSecondaryIp,
+        liveContainerIp && liveContainerIp !== 'Detecting...' ? liveContainerIp : '',
+      ].filter((ip): ip is string => Boolean(ip)),
+    ),
   ).join(', ');
   return (
     <>

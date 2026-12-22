@@ -1,7 +1,15 @@
 // Paper-mode square-off bookkeeping: closes the position, mirrors it into trade
 // history, and stamps the paired buy order so the Orders tab shows real P&L.
-import { paperOrders, paperPositions, paperTradeHistory } from '../../../../state';
+import {
+  paperOrders,
+  paperPositions,
+  paperTradeHistory,
+  recentClosedStrikes,
+  setLastTradeExitTime,
+} from '../../../../state';
 import { savePostgresDb } from '../../../persistence';
+import { recordClosedTradeToHistory } from '../../../tradeHistoryArchive';
+import { formatIstTimeString } from '../../../../lib/history/timeUtils';
 
 export interface ClosePaperOptionParams {
   pos: any;
@@ -31,9 +39,28 @@ export function closePaperOptionPosition(params: ClosePaperOptionParams): void {
     closedPos.netRealizedPnL = finalNetPnL;
     closedPos.exitReason = sellReason;
     closedPos.closeTime = new Date().toISOString();
+    if (!closedPos.openTime) {
+      const openMs =
+        Number(closedPos.openedAtMs || 0) ||
+        (/^POS(\d{12,15})/.exec(String(closedPos.id || ''))
+          ? Number(/^POS(\d{12,15})/.exec(String(closedPos.id || ''))![1])
+          : 0);
+      if (openMs > 946684800000) {
+        closedPos.openTime = new Date(openMs).toISOString();
+      }
+    }
     closedPos.mode = 'PAPER_TRADING';
-    paperTradeHistory.unshift(closedPos);
-    if (paperTradeHistory.length > 200) paperTradeHistory.length = 200;
+    setLastTradeExitTime(Date.now());
+    if (closedPos.instrumentKey) {
+      recentClosedStrikes[closedPos.instrumentKey] = {
+        exitTime: Date.now(),
+        highestLTP: closedPos.highestLTP,
+        buyPrice: closedPos.buyPrice,
+        sellPrice: finalExecExitPrice,
+        netRealizedPnL: finalNetPnL,
+      };
+    }
+    recordClosedTradeToHistory(paperTradeHistory, closedPos);
     paperOrders.unshift({
       id: 'ORD' + Date.now(),
       orderId: 'PAP_' + Date.now().toString().slice(-6),
@@ -53,7 +80,7 @@ export function closePaperOptionPosition(params: ClosePaperOptionParams): void {
       brokerageCharges: finalBrokerage,
       netRealizedPnL: finalNetPnL,
       status: 'COMPLETE',
-      timestamp: new Date().toLocaleTimeString('en-IN'),
+      timestamp: formatIstTimeString(),
       time: new Date().toISOString(),
       mode: 'PAPER_TRADING',
     });

@@ -82,9 +82,9 @@ export function getCapitalTierOptionConstraints(
   if (cap >= 1250 && cap <= 3500) {
     return {
       tier: 'COMPACT',
-      minLtp: 10.0,
-      minDelta: 0.1,
-      maxStrikeDistPct: 0.035,
+      minLtp: 16.0,
+      minDelta: 0.22,
+      maxStrikeDistPct: 0.022,
       minVolume: isSecondaryIndex ? 6000 : isBseIndex ? 15000 : 45000,
       minOi: isSecondaryIndex ? 8000 : isBseIndex ? 15000 : 40000,
       maxSpreadPct: isBseIndex || isSecondaryIndex ? 3.5 : 2.5,
@@ -94,13 +94,28 @@ export function getCapitalTierOptionConstraints(
     };
   }
 
+  if (cap > 3500 && cap <= 6500) {
+    return {
+      tier: 'COMPACT',
+      minLtp: 20.0,
+      minDelta: 0.28,
+      maxStrikeDistPct: 0.016,
+      minVolume: isSecondaryIndex ? 4000 : isBseIndex ? 10000 : 30000,
+      minOi: isSecondaryIndex ? 6000 : isBseIndex ? 10000 : 25000,
+      maxSpreadPct: isBseIndex || isSecondaryIndex ? 3.5 : 2.5,
+      maxBrokerageDragPct: 0.07,
+      getMinReqNetProfit: (estimatedBrokerage: number) =>
+        Math.max(180, Math.round(Math.max(50, estimatedBrokerage) * 2.2)),
+    };
+  }
+
   return {
     tier: 'STANDARD',
     minLtp: 25.0,
-    minDelta: 0.42,
+    minDelta: isSecondaryIndex ? 0.45 : 0.42,
     maxStrikeDistPct: 0.008,
-    minVolume: isBseIndex ? 1200 : 1500,
-    minOi: isBseIndex ? 4000 : 8000,
+    minVolume: isSecondaryIndex ? 200000 : isBseIndex ? 150000 : 300000,
+    minOi: isSecondaryIndex ? 100000 : isBseIndex ? 80000 : 150000,
     maxSpreadPct: isBseIndex ? 4.5 : 3.5,
     maxBrokerageDragPct: 0.06,
     getMinReqNetProfit: (estimatedBrokerage: number, configuredMinProfit?: number) =>

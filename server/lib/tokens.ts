@@ -23,7 +23,17 @@ export function isJwtTokenActuallyExpired(tokenStr: string): boolean {
 
 export function saveTokenBackupToDisk(tokenStr: string, meta?: Record<string, any>) {
   const clean = (tokenStr || "").trim();
-  if (!clean || clean.length < 30 || isJwtTokenActuallyExpired(clean)) return;
+  if (!clean) {
+    try {
+      if (fsSync.existsSync(PERSISTENT_TOKEN_BACKUP_PATH)) {
+        fsSync.unlinkSync(PERSISTENT_TOKEN_BACKUP_PATH);
+      }
+    } catch {
+      /* ignore */
+    }
+    return;
+  }
+  if (clean.length < 30 || isJwtTokenActuallyExpired(clean)) return;
   try {
     fsSync.writeFileSync(
       PERSISTENT_TOKEN_BACKUP_PATH,

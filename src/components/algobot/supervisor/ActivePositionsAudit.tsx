@@ -51,6 +51,30 @@ export const ActivePositionsAudit: React.FC<ActivePositionsAuditProps> = ({
                   </strong>
                 </span>
               </div>
+              {ap.liveParameterAudit && (
+                <div className="text-[10px] text-slate-300 pt-1 border-t border-slate-800/70 flex flex-wrap items-center justify-between gap-2">
+                  <span
+                    className={
+                      ap.liveParameterAudit.regime === 'STRONG_RALLY'
+                        ? 'text-emerald-400 font-bold'
+                        : ap.liveParameterAudit.regime === 'PARAMETER_REVERSAL'
+                          ? 'text-rose-400 font-bold'
+                          : ap.liveParameterAudit.regime === 'WALL_CAUTION'
+                            ? 'text-amber-300 font-bold'
+                            : 'text-cyan-300 font-bold'
+                    }
+                  >
+                    {language === 'ml'
+                      ? ap.liveParameterAudit.regimeMl
+                      : ap.liveParameterAudit.reasonEn}
+                  </span>
+                  <span className="text-slate-400">
+                    Δ {ap.liveParameterAudit.metrics.delta.toFixed(2)} • IV{' '}
+                    {ap.liveParameterAudit.metrics.iv.toFixed(1)}% • B/A{' '}
+                    {ap.liveParameterAudit.metrics.bidAskRatio.toFixed(2)}x
+                  </span>
+                </div>
+              )}
               <div className="text-[10px] text-slate-300 pt-1 border-t border-slate-800 flex items-center justify-between">
                 <span className="text-slate-400">തത്സമയ അവസ്ഥ:</span>
                 <span

@@ -4,9 +4,10 @@ import { otpSessionState } from '../otpSession';
 import { upstoxConfig } from '../../../state';
 import { completeAutoOtpLogin } from './totpLoginAutoOtp';
 import { completeDirectTotpLogin } from './totpLoginDirect';
+import { requireTerminalAuth } from '../../../lib/securityLock';
 
 export function registerTotpLoginRoutes(app: any) {
-  app.post('/api/market/totp-login', async (req: Request, res: Response) => {
+  app.post('/api/market/totp-login', requireTerminalAuth, async (req: Request, res: Response) => {
     const { totp, pin, apiKey, apiSecret, mobile, sessionBackup } = req.body;
     const cleanTotp = String(totp || '')
       .replace(/\D+/g, '')

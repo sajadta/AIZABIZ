@@ -1,4 +1,6 @@
 // Direction decision for a fresh signal: BUY/SELL/HOLD, stop-loss, targets and rationale.
+import type { StrategyKey } from '../../../types';
+
 export interface SignalDecisionParams {
   symbol: string;
   currentLtp: number;
@@ -15,6 +17,10 @@ export interface SignalDecisionParams {
   isCorporateMtfBearBlocked: boolean;
   isStrongTechUptrend: boolean;
   isStrongTechDowntrend: boolean;
+  strategy?: StrategyKey;
+  supertrendSignal?: 'BUY' | 'SELL';
+  emaCrossSignal?: 'BULLISH' | 'NEUTRAL' | 'BEARISH';
+  rsiValue?: number;
 }
 
 export interface SignalDecisionResult {
@@ -47,6 +53,10 @@ export function decideSignalDirection(p: SignalDecisionParams): SignalDecisionRe
     isSidewaysChopRegime,
     isCorporateMtfBullBlocked,
     isCorporateMtfBearBlocked,
+    strategy = 'PROFIT_MAX_100_PERCENT_MATRIX',
+    supertrendSignal = 'BUY',
+    emaCrossSignal = 'BULLISH',
+    rsiValue = 50,
   } = p;
 
   const totalBullishConfidence = Math.min(99, Math.max(10, bullishPoints));
@@ -87,11 +97,30 @@ export function decideSignalDirection(p: SignalDecisionParams): SignalDecisionRe
   const bullDominanceSpread = totalBullishConfidence - totalBearishConfidence;
   const bearDominanceSpread = totalBearishConfidence - totalBullishConfidence;
 
+  const passesBullStrategyGate =
+    strategy === 'SUPERTREND_EMA_CONFLUENCE'
+      ? supertrendSignal === 'BUY' && emaCrossSignal === 'BULLISH'
+      : strategy === 'RSI_MOMENTUM_BREAKOUT'
+        ? rsiValue >= 55 && rvol >= 1.05
+        : strategy === 'VWAP_INSTITUTIONAL_REVERSION'
+          ? currentLtp >= vwapVal * 0.9985
+          : true;
+
+  const passesBearStrategyGate =
+    strategy === 'SUPERTREND_EMA_CONFLUENCE'
+      ? supertrendSignal === 'SELL' && emaCrossSignal === 'BEARISH'
+      : strategy === 'RSI_MOMENTUM_BREAKOUT'
+        ? rsiValue <= 45 && rvol >= 1.05
+        : strategy === 'VWAP_INSTITUTIONAL_REVERSION'
+          ? currentLtp <= vwapVal * 1.0015
+          : true;
+
   if (
     totalBullishConfidence >= 68 &&
     bullDominanceSpread >= 16 &&
     tf15m !== 'BEARISH' &&
-    !isSidewaysChopRegime
+    !isSidewaysChopRegime &&
+    passesBullStrategyGate
   ) {
     signalType = 'BUY';
     confidence = totalBullishConfidence;
@@ -100,13 +129,16 @@ export function decideSignalDirection(p: SignalDecisionParams): SignalDecisionRe
     target1 = Number((currentLtp + risk * 1.5).toFixed(2));
     target2 = Number((currentLtp + risk * 2.5).toFixed(2));
     target3 = Number((currentLtp + risk * 4.0).toFixed(2));
-    rationale = `[Corporate Quant Engine] 15m Trend Bullish, 5m Structure Confirmed, Spot (₹${currentLtp}) Above VWAP (₹${vwapVal}), RVOL ${rvol}x. High-Conviction CALL setup!`;
-    rationaleMalayalam = `[കോർപ്പറേറ്റ് ക്വാണ്ട് അനാലിസിസ്] 15m ട്രെൻഡ് ബുള്ളിഷ്, 5m സ്ട്രക്ചർ ഉറപ്പിച്ചു, സ്പോട്ട് (₹${currentLtp}) VWAP-ക്ക് മുകളിൽ, RVOL ${rvol}x. ഉയർന്ന വിജയസാധ്യതയുള്ള CALL ട്രേഡ് ഉറപ്പിച്ചു.`;
+    const vwapRelEn = currentLtp >= vwapVal ? 'Above VWAP' : 'Near Rolling Trend VWAP';
+    const vwapRelMl = currentLtp >= vwapVal ? 'VWAP-ക്ക് മുകളിൽ' : 'റോളിംഗ് ട്രെൻഡ് VWAP-ന് സമീപം';
+    rationale = `[${strategy}] 15m Trend Bullish, 5m Structure Confirmed, Spot (₹${currentLtp}) ${vwapRelEn} (₹${vwapVal}), RVOL ${rvol}x. High-Conviction CALL setup!`;
+    rationaleMalayalam = `[${strategy}] 15m ട്രെൻഡ് ബുള്ളിഷ്, 5m സ്ട്രക്ചർ ഉറപ്പിച്ചു, സ്പോട്ട് (₹${currentLtp}) ${vwapRelMl}, RVOL ${rvol}x. ഉയർന്ന വിജയസാധ്യതയുള്ള CALL ട്രേഡ് ഉറപ്പിച്ചു.`;
   } else if (
     totalBearishConfidence >= 68 &&
     bearDominanceSpread >= 16 &&
     tf15m !== 'BULLISH' &&
-    !isSidewaysChopRegime
+    !isSidewaysChopRegime &&
+    passesBearStrategyGate
   ) {
     signalType = 'SELL';
     confidence = totalBearishConfidence;
@@ -115,8 +147,10 @@ export function decideSignalDirection(p: SignalDecisionParams): SignalDecisionRe
     target1 = Number((currentLtp - risk * 1.5).toFixed(2));
     target2 = Number((currentLtp - risk * 2.5).toFixed(2));
     target3 = Number((currentLtp - risk * 4.0).toFixed(2));
-    rationale = `[Corporate Quant Engine] 15m Trend Bearish, 5m Breakdown Confirmed, Spot (₹${currentLtp}) Below VWAP (₹${vwapVal}), RVOL ${rvol}x. High-Conviction PUT setup!`;
-    rationaleMalayalam = `[കോർപ്പറേറ്റ് ക്വാണ്ട് അനാലിസിസ്] 15m ട്രെൻഡ് ബെയറിഷ്, 5m ബ്രേക്ക്ഡൗൺ ഉറപ്പിച്ചു, സ്പോട്ട് (₹${currentLtp}) VWAP-ക്ക് താഴെ, RVOL ${rvol}x. ഉയർന്ന വിജയസാധ്യതയുള്ള PUT ട്രേഡ് ഉറപ്പിച്ചു.`;
+    const vwapRelEn = currentLtp <= vwapVal ? 'Below VWAP' : 'Below Rolling Trend VWAP';
+    const vwapRelMl = currentLtp <= vwapVal ? 'VWAP-ക്ക് താഴെ' : 'റോളിംഗ് ട്രെൻഡ് VWAP-ന് താഴെ';
+    rationale = `[${strategy}] 15m Trend Bearish, 5m Breakdown Confirmed, Spot (₹${currentLtp}) ${vwapRelEn} (Session VWAP ₹${vwapVal}), RVOL ${rvol}x. High-Conviction PUT setup!`;
+    rationaleMalayalam = `[${strategy}] 15m ട്രെൻഡ് ബെയറിഷ്, 5m ബ്രേക്ക്ഡൗൺ ഉറപ്പിച്ചു, സ്പോട്ട് (₹${currentLtp}) ${vwapRelMl}, RVOL ${rvol}x. ഉയർന്ന വിജയസാധ്യതയുള്ള PUT ട്രേഡ് ഉറപ്പിച്ചു.`;
   } else {
     signalType = 'HOLD';
     confidence = 50;

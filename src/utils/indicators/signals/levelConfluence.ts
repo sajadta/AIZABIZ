@@ -103,20 +103,24 @@ export function applyLevelConfluence({
   // Check if price is approaching Resistance/Support WITH Resistance-Shattering Breakout Power (RVOL + OI Short Covering + Heavyweights + MACD)
   const distToRes = nearestResistance - currentLtp;
   const distToSup = currentLtp - nearestSupport;
+  const hasLiveOptQuote = Number(optionMetrics?.ltp ?? 0) > 0;
+  const optTypeConfluence = optionMetrics?.optionType;
+  const optOiChange = Number(optionMetrics?.oiChange ?? 0);
+  const optBidAsk = Number(optionMetrics?.bidAskRatio ?? 1.0);
   const hasBullBreakoutPower =
     rvol >= 1.15 ||
     corpScore >= 15 ||
     macdHist > 0 ||
     move2m > atr14 * 0.5 ||
-    Number(optionMetrics?.oiChange ?? 0) < 0 ||
-    Number(optionMetrics?.bidAskRatio ?? 1.0) >= 1.08;
+    (hasLiveOptQuote && optTypeConfluence === 'CE' && optOiChange < 0) ||
+    (hasLiveOptQuote && optTypeConfluence === 'CE' && optBidAsk >= 1.08);
   const hasBearBreakdownPower =
     rvol >= 1.15 ||
     corpScore <= -15 ||
     macdHist < 0 ||
     move2m < -atr14 * 0.5 ||
-    Number(optionMetrics?.oiChange ?? 0) < 0 ||
-    Number(optionMetrics?.bidAskRatio ?? 1.0) >= 1.08;
+    (hasLiveOptQuote && optTypeConfluence === 'PE' && optOiChange < 0) ||
+    (hasLiveOptQuote && optTypeConfluence === 'PE' && optBidAsk >= 1.08);
 
   let isBlockedByResistanceWall = false;
   let isBlockedBySupportWall = false;
@@ -177,10 +181,10 @@ export function applyLevelConfluence({
   else if (macroAlign === 'BEARISH') bearishPointsDelta += 8;
 
   // D2. 5-Year Historical Daily/Weekly Macro Regime, 200-Day/50-Day EMA & Multi-Year Support/Resistance Confluence
-  const fiveYearTrend = optionMetrics?.fiveYearRegimeTrend || 'BULLISH_SECULAR';
+  const fiveYearTrend = optionMetrics?.fiveYearRegimeTrend || 'RANGE_CONSOLIDATION';
   const multiYrSup = Number(optionMetrics?.multiYearSupport || nearestSupport);
   const multiYrRes = Number(optionMetrics?.multiYearResistance || nearestResistance);
-  const histWinProb = Number(optionMetrics?.historicalPatternWinRate || 86);
+  const histWinProb = Number(optionMetrics?.historicalPatternWinRate || 50);
   const fiveYrSummaryEn =
     optionMetrics?.fiveYearRegimeSummary ||
     `5Y Daily/Weekly Regime: ${fiveYearTrend === 'BULLISH_SECULAR' ? 'Above 50D & 200D EMA' : fiveYearTrend === 'BEARISH_CORRECTION' ? 'Below 50D EMA Supply' : 'Multi-Year S/R Zone'} (S: ₹${multiYrSup} | R: ₹${multiYrRes})`;
@@ -193,20 +197,21 @@ export function applyLevelConfluence({
   } else if (fiveYearTrend === 'BEARISH_CORRECTION') {
     bearishPointsDelta += 8;
   }
-  // If spot is breaking above a multi-year/multi-month swing high with volume, boost breakout score!
-  if (
-    multiYrRes > 0 &&
-    Math.abs(currentLtp - multiYrRes) / (currentLtp || 1) <= 0.0025 &&
-    hasBullBreakoutPower
-  ) {
-    bullishPointsDelta += 8;
+  // If spot is breaking above a multi-year/multi-month swing high with volume, boost breakout score;
+  // if stalling right against it without breakout/breakdown power, block entry as a 5Y wall trap.
+  if (multiYrRes > 0 && Math.abs(currentLtp - multiYrRes) / (currentLtp || 1) <= 0.0025) {
+    if (hasBullBreakoutPower && (currentLtp >= prev.close || move1m > 0)) {
+      bullishPointsDelta += 8;
+    } else if (move1m <= 0 && move2m <= 0) {
+      isBlockedByResistanceWall = true;
+    }
   }
-  if (
-    multiYrSup > 0 &&
-    Math.abs(currentLtp - multiYrSup) / (currentLtp || 1) <= 0.0025 &&
-    hasBearBreakdownPower
-  ) {
-    bearishPointsDelta += 8;
+  if (multiYrSup > 0 && Math.abs(currentLtp - multiYrSup) / (currentLtp || 1) <= 0.0025) {
+    if (hasBearBreakdownPower && (currentLtp <= prev.close || move1m < 0)) {
+      bearishPointsDelta += 8;
+    } else if (move1m >= 0 && move2m >= 0) {
+      isBlockedBySupportWall = true;
+    }
   }
   return {
     corpScore,

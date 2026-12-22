@@ -1,12 +1,15 @@
 import React from 'react';
 import { Briefcase, Download, RefreshCw, Calendar, Filter, CheckCheck } from 'lucide-react';
 import { TradeHistoryCard } from './TradeHistoryCard';
+import { RunningPositionsBanner } from './RunningPositionsBanner';
 import { calculateTradeCharges } from '../../utils/indicators';
+import { formatIstDateTime, getTodayIstDateString } from '../../utils/istTime';
 import { CumulativePnLChart } from '../CumulativePnLChart';
 import { PerformanceOverviewCard } from '../PerformanceOverviewCard';
 import type { Position, Language } from '../../types';
 import type { AccountSummary, TradeDateEntry, ViewChartFn } from './types';
 interface TradeHistoryTabProps {
+  positions?: Position[];
   tradeHistory: Position[];
   language: Language;
   onViewChart?: ViewChartFn;
@@ -18,6 +21,7 @@ interface TradeHistoryTabProps {
   onSyncHistoryBrokerage?: () => Promise<void>;
 }
 export const TradeHistoryTab: React.FC<TradeHistoryTabProps> = ({
+  positions = [],
   tradeHistory,
   language,
   onViewChart,
@@ -31,9 +35,15 @@ export const TradeHistoryTab: React.FC<TradeHistoryTabProps> = ({
   <>
     <div className="space-y-4">
       {/* Performance Overview Card */}
-      <PerformanceOverviewCard tradeHistory={tradeHistory} language={language} />
+      <PerformanceOverviewCard
+        tradeHistory={tradeHistory}
+        activePositions={positions}
+        language={language}
+      />
       {/* Visual Overview: Daily Cumulative PnL Line Chart */}
       <CumulativePnLChart tradeHistory={tradeHistory} language={language} />
+      {/* Currently Running Open Trades Banner */}
+      <RunningPositionsBanner positions={positions} language={language} onViewChart={onViewChart} />
       {/* Trade History Header Banner & Trade Date Filter Bar */}
       <div className="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-3 shadow-md">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -144,39 +154,68 @@ export const TradeHistoryTab: React.FC<TradeHistoryTabProps> = ({
         <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between mt-4">
           <button
             onClick={() => {
+              const csvCell = (val: unknown) => {
+                const raw = String(val ?? '');
+                const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+                return `"${safe.replace(/"/g, '""')}"`;
+              };
               const headers = [
                 'Symbol,Type,Quantity,Buy Price,Sell Price,Gross PnL,Net PnL,Close Time',
               ];
               const rows = tradeHistory.map((t) => {
-                const gross = t.realizedPnL || 0;
+                const isShort = t.type === 'SELL';
+                const entryP = Number(t.buyPrice || 0);
+                const exitP = Number(t.sellPrice || t.currentLTP || entryP);
+                const qty = Math.max(1, Number(t.quantity || 1));
+                const gross =
+                  t.realizedPnL !== undefined
+                    ? Number(t.realizedPnL)
+                    : isShort
+                      ? (entryP - exitP) * qty
+                      : (exitP - entryP) * qty;
                 const isOpt = Boolean(
                   t.isOption ||
-                  /\b(CE|PE)\b/i.test(t.symbol || '') ||
-                  String(t.instrumentKey || '').includes('FO'),
+                    /\b(CE|PE)\b/i.test(t.symbol || '') ||
+                    String(t.instrumentKey || '').includes('FO'),
                 );
                 const chg =
                   Number(t.brokerageCharges) > 0
                     ? Number(t.brokerageCharges)
                     : calculateTradeCharges(
-                        Number(t.buyPrice || 0),
-                        Math.max(1, Number(t.quantity || 1)),
+                        isShort ? exitP : entryP,
+                        qty,
                         isOpt,
-                        Number(t.sellPrice || t.currentLTP || t.buyPrice || 0),
+                        isShort ? entryP : exitP,
+                        t.instrumentKey || t.symbol,
                       ).roundTripCharges;
-                const net = gross - chg;
-                return `"${t.symbol}","${t.type || 'BUY'}",${t.quantity},${t.buyPrice || 0},${t.sellPrice || 0},${gross.toFixed(2)},${net.toFixed(2)},"${t.closeTime ? new Date(t.closeTime).toLocaleString('en-IN') : ''}"`;
+                const net = t.netRealizedPnL !== undefined ? Number(t.netRealizedPnL) : gross - chg;
+                return [
+                  csvCell(t.symbol),
+                  csvCell(t.type || 'BUY'),
+                  t.quantity,
+                  entryP,
+                  t.sellPrice || 0,
+                  gross.toFixed(2),
+                  net.toFixed(2),
+                  csvCell(
+                    t.closeTime ? formatIstDateTime(t.closeTime, 'en').fullStr : '',
+                  ),
+                ].join(',');
               });
-              const csvContent = 'data:text/csv;charset=utf-8,' + [headers, ...rows].join('\n');
-              const encodedUri = encodeURI(csvContent);
+              const blob = new Blob([[headers, ...rows].join('\n')], {
+                type: 'text/csv;charset=utf-8;',
+              });
+              const blobUrl = URL.createObjectURL(blob);
               const link = document.createElement('a');
-              link.setAttribute('href', encodedUri);
+              link.setAttribute('href', blobUrl);
               link.setAttribute(
                 'download',
-                `AlgoTrading_Journal_${new Date().toISOString().slice(0, 10)}.csv`,
+                `AlgoTrading_Journal_${getTodayIstDateString()}.csv`,
               );
               document.body.appendChild(link);
               link.click();
               document.body.removeChild(link);
+              setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
             }}
             className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white font-bold text-xs flex items-center justify-center gap-2 border border-slate-700 transition shadow-sm active:scale-95"
           >

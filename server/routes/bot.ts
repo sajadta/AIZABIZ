@@ -6,13 +6,22 @@ import {
   botConfig, botLogs, botSignals, upstoxConfig, subscribedKeys,
   paperPositions, globalLiveQuotes, getLatestMultiIndexAlphaMatrix,
 } from "../state";
-import { savePostgresDb } from "../services/persistence";
+import { savePostgresDb, getPaperInitialCapital } from "../services/persistence";
 import { getLiveOutboundIp } from "../services/tokenSync";
+import { wss } from "../realtime";
 import { buildSupervisorAuditReport, supervisorState, startSupervisorEngine } from "./bot/supervisor";
+import { maskSecret, requireTerminalAuth } from "../lib/securityLock";
 
 const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY || "",
   httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+});
+
+const sanitizeBotConfigResponse = () => ({
+  ...botConfig,
+  telegramBotToken: maskSecret(botConfig.telegramBotToken),
+  hasTelegramBotToken: Boolean(botConfig.telegramBotToken),
+  paperInitialCapital: getPaperInitialCapital(),
 });
 
 export function registerBotRoutes(app: express.Application) {
@@ -22,12 +31,15 @@ export function registerBotRoutes(app: express.Application) {
   // ALGO BOT ENGINE (BACKEND - ALWAYS ACTIVE 24x7 CLOUD ENGINE)
   // ---------------------------------------------------------
 
-
-
 // API Endpoints for Bot
-app.get("/api/bot/config", (req, res) => res.json(botConfig));
-app.post("/api/bot/config", (req, res) => {
-  const incoming = req.body || {};
+app.get("/api/bot/config", requireTerminalAuth, (_req, res) => res.json(sanitizeBotConfigResponse()));
+app.post("/api/bot/config", requireTerminalAuth, (req, res) => {
+  const incoming = { ...(req.body || {}) };
+  delete incoming.hasTelegramBotToken;
+  delete incoming.paperInitialCapital;
+  if (incoming.telegramBotToken === "••••••••" || incoming.telegramBotToken === undefined) {
+    incoming.telegramBotToken = botConfig.telegramBotToken;
+  }
   if (incoming.enabled === true || incoming.dailyLossLocked === false) {
     incoming.dailyLossLocked = false;
     incoming.circuitBreakerResetAt = Date.now();
@@ -37,9 +49,10 @@ app.post("/api/bot/config", (req, res) => {
   }
   Object.assign(botConfig, incoming);
   botConfig.tradeMode = "OPTIONS_ONLY"; // Strictly trade in Options Only (Equity permanently excluded)
-  botConfig.minConfidence = Math.max(78, Number(botConfig.minConfidence || 78));
+  botConfig.minConfidence = Math.max(0, Math.min(95, Number(botConfig.minConfidence ?? 0)));
   botConfig.minOptionProfitAmount = Math.max(250, Number(botConfig.minOptionProfitAmount || 350));
-  botConfig.maxCapitalPerTrade = 0; // 100% Full Dynamic Account Margin (Zero artificial caps)
+  const nextCap = Number(botConfig.maxCapitalPerTrade ?? 0);
+  botConfig.maxCapitalPerTrade = Number.isFinite(nextCap) && nextCap > 0 ? nextCap : 0;
   if (!botConfig.selectedIndexPriority) {
     botConfig.selectedIndexPriority = "FULL_AUTO_MULTI_INDEX";
   }
@@ -49,22 +62,25 @@ app.post("/api/bot/config", (req, res) => {
   );
   botLogs.unshift({
     id: Date.now().toString(),
-    time: new Date().toLocaleTimeString(),
+    time: new Date().toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata" }),
     message: "Bot configuration updated: OPTIONS_ONLY mode active.",
     type: "INFO",
   });
   if (botLogs.length > 200) botLogs.length = 200;
   savePostgresDb().catch(() => { /* ignore */ });
-  res.json(botConfig);
+  res.json(sanitizeBotConfigResponse());
 });
 
-app.get("/api/bot/diagnostics", (req, res) => {
+app.get("/api/bot/diagnostics", requireTerminalAuth, (req, res) => {
   res.json({
     systemTime: new Date().toISOString(),
     botEnabled: botConfig.enabled,
     tradingMode: botConfig.mode,
     hasUpstoxToken: !!upstoxConfig.accessToken,
-    upstoxWsConnected: false,
+    upstoxWsConnected:
+      wss.clients.size > 0 ||
+      Boolean(upstoxConfig.accessToken && Object.keys(globalLiveQuotes).length > 0),
+    wsClientsConnected: wss.clients.size,
     subscribedKeysCount:
       typeof subscribedKeys !== "undefined" ? subscribedKeys.size : 0,
     activePaperPositions:
@@ -80,11 +96,11 @@ app.get("/api/bot/diagnostics", (req, res) => {
   });
 });
 
-app.get("/api/bot/logs", (req, res) => res.json(botLogs.slice(0, 50)));
-app.get("/api/bot/signals", (req, res) => res.json(botSignals.slice(0, 20)));
-app.get("/api/bot/multi-index-alpha", (req, res) => res.json(getLatestMultiIndexAlphaMatrix()));
+app.get("/api/bot/logs", requireTerminalAuth, (req, res) => res.json(botLogs.slice(0, 50)));
+app.get("/api/bot/signals", requireTerminalAuth, (req, res) => res.json(botSignals.slice(0, 20)));
+app.get("/api/bot/multi-index-alpha", requireTerminalAuth, (req, res) => res.json(getLatestMultiIndexAlphaMatrix()));
 
-app.get("/api/bot/server-ip", async (req, res) => {
+app.get("/api/bot/server-ip", requireTerminalAuth, async (req, res) => {
   const ipResult = await getLiveOutboundIp();
   res.json({
     ip: ipResult.ip,
@@ -97,11 +113,11 @@ app.get("/api/bot/server-ip", async (req, res) => {
 });
 
 
-app.get("/api/bot/supervisor-audit", (req: Request, res: Response) => {
+app.get("/api/bot/supervisor-audit", requireTerminalAuth, (req: Request, res: Response) => {
   res.json(buildSupervisorAuditReport());
 });
 
-app.post("/api/bot/supervisor-apply-fix", (req: Request, res: Response) => {
+app.post("/api/bot/supervisor-apply-fix", requireTerminalAuth, (req: Request, res: Response) => {
   const report = buildSupervisorAuditReport();
   const patchToApply =
     req.body && Object.keys(req.body).length > 0 ? req.body : report.recommendedPatch;
@@ -110,24 +126,24 @@ app.post("/api/bot/supervisor-apply-fix", (req: Request, res: Response) => {
     tradeMode: "OPTIONS_ONLY",
     stopLossPercent: Number(patchToApply.stopLossPercent ?? 18.0),
     trailingStopLoss: true,
-    minConfidence: Math.max(78, Number(patchToApply.minConfidence ?? botConfig.minConfidence ?? 78)),
+    minConfidence: Math.max(0, Math.min(95, Number(patchToApply.minConfidence ?? 0))),
     minOptionProfitAmount: Math.max(250, Number(botConfig.minOptionProfitAmount || 350)),
   });
   savePostgresDb().catch(() => { /* ignore */ });
   botLogs.unshift({
     id: Date.now().toString(),
-    time: new Date().toLocaleTimeString(),
-    message: `[AI SUPERVISOR AUTO-HEAL] Applied optimal institutional risk parameters: SL=${botConfig.stopLossPercent}%, Auto-Moving Peak SL=ON, MinConfidence=${botConfig.minConfidence}%.`,
+    time: new Date().toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata" }),
+    message: `[AI SUPERVISOR AUTO-HEAL] Applied optimal institutional risk parameters: SL=${botConfig.stopLossPercent}%, Auto-Moving Peak SL=ON, Entry Gate=${Number(botConfig.minConfidence || 0) === 0 ? "FULL_PARAMETER_VERIFICATION" : `${botConfig.minConfidence}%`}.`,
     type: "SUCCESS",
   });
   res.json({
     success: true,
-    botConfig,
+    botConfig: sanitizeBotConfigResponse(),
     audit: buildSupervisorAuditReport(),
   });
 });
 
-app.post("/api/bot/supervisor-ai-deep-scan", async (req: Request, res: Response) => {
+app.post("/api/bot/supervisor-ai-deep-scan", requireTerminalAuth, async (req: Request, res: Response) => {
   try {
     const audit = buildSupervisorAuditReport();
     const userQuestion = String(req.body?.question || "").trim();

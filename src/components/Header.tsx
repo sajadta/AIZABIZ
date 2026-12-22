@@ -27,6 +27,7 @@ interface HeaderProps {
   onResetPaperAccount?: () => void;
   botEnabled?: boolean;
   onToggleBot?: () => void;
+  onLockTerminal?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -50,6 +51,7 @@ export const Header: React.FC<HeaderProps> = ({
   onResetPaperAccount,
   botEnabled = false,
   onToggleBot,
+  onLockTerminal,
 }) => {
   const t = translations[language];
 
@@ -226,6 +228,7 @@ export const Header: React.FC<HeaderProps> = ({
           onOpenApiSettings={onOpenApiSettings}
           onOpenAlerts={onOpenAlerts}
           onOpenAndroidModal={onOpenAndroidModal}
+          onLockTerminal={onLockTerminal}
           t={t}
         />
       </div>

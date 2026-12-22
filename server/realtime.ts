@@ -2,10 +2,19 @@
 // WebSocket server used for /api/ws quote broadcasts.
 import express from "express";
 import { WebSocketServer } from "ws";
-import { upstoxConfig, invalidTokens, getLastQuotesCache } from "./state";
+import { upstoxConfig, invalidTokens, subscribedKeys, getLastQuotesCache } from "./state";
 import { refreshCentralUpstoxQuotes, fetchRealNseQuotesFallback } from "./services/marketData";
 
 export const wss = new WebSocketServer({ noServer: true });
+
+[
+  "NSE_INDEX|Nifty 50",
+  "NSE_INDEX|Nifty Bank",
+  "BSE_INDEX|SENSEX",
+  "BSE_INDEX|BANKEX",
+  "NSE_INDEX|Nifty Fin Service",
+  "NSE_INDEX|NIFTY MID SELECT",
+].forEach((k) => subscribedKeys.add(k));
 
 export function registerRealtimeRoutes(app: express.Application) {
 app.get("/api/ws", (req, res) => {
@@ -23,10 +32,15 @@ app.get("/api/stream/quotes", (req, res) => {
   res.setHeader("Connection", "keep-alive");
   res.flushHeaders();
 
-  let symbols =
-    "NSE_INDEX|Nifty 50,NSE_INDEX|Nifty Bank,BSE_INDEX|SENSEX,BSE_INDEX|BANKEX,NSE_INDEX|Nifty Fin Service,NSE_INDEX|NIFTY MID SELECT";
-  if (req.query.symbols as string) {
-    symbols = req.query.symbols as string;
+  if (typeof req.query.symbols === "string" && req.query.symbols.trim()) {
+    const requested = req.query.symbols
+      .split(",")
+      .map((s) => s.trim())
+      .filter((s) => /^[A-Z_]+\|[\w\s.&-]+$/i.test(s))
+      .slice(0, 20);
+    for (const sym of requested) {
+      if (subscribedKeys.size < 40) subscribedKeys.add(sym);
+    }
   }
 
   // Send an initial connected message
@@ -51,7 +65,7 @@ app.get("/api/stream/quotes", (req, res) => {
     }
     try {
       const result =
-        Date.now() - getLastQuotesCache().timestamp < 300 && getLastQuotesCache().quotes.length > 0
+        Date.now() - getLastQuotesCache().timestamp < 3500 && getLastQuotesCache().quotes.length > 0
           ? getLastQuotesCache()
           : await refreshCentralUpstoxQuotes(token);
       if (result.quotes && result.quotes.length > 0) {
@@ -70,22 +84,15 @@ app.get("/api/stream/quotes", (req, res) => {
   });
 });
 
-const subscribedKeys = new Set<string>([
-  "NSE_INDEX|Nifty 50",
-  "NSE_INDEX|Nifty Bank",
-  "BSE_INDEX|SENSEX",
-  "BSE_INDEX|BANKEX",
-  "NSE_INDEX|Nifty Fin Service",
-  "NSE_INDEX|NIFTY MID SELECT",
-]);
-
+let isBroadcastingWs = false;
 async function broadcastUpstoxQuotesToWs() {
   const token = upstoxConfig.accessToken;
-  if (!token || invalidTokens.has(token)) return;
+  if (!token || invalidTokens.has(token) || isBroadcastingWs) return;
+  isBroadcastingWs = true;
 
   try {
     const result =
-      Date.now() - getLastQuotesCache().timestamp < 1100 && getLastQuotesCache().quotes.length > 0
+      Date.now() - getLastQuotesCache().timestamp < 3500 && getLastQuotesCache().quotes.length > 0
         ? getLastQuotesCache()
         : await refreshCentralUpstoxQuotes(token);
     if (result.quotes && result.quotes.length > 0 && wss.clients.size > 0) {
@@ -98,6 +105,8 @@ async function broadcastUpstoxQuotesToWs() {
     }
   } catch {
     // Quietly ignored
+  } finally {
+    isBroadcastingWs = false;
   }
 }
 
@@ -137,6 +146,8 @@ setInterval(() => {
       ws.ping();
     });
   }
-  broadcastUpstoxQuotesToWs();
+  if (wss.clients.size > 0) {
+    broadcastUpstoxQuotesToWs();
+  }
 }, 800);
 }

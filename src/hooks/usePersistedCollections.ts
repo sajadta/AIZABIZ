@@ -5,7 +5,7 @@ import { safeStorage } from '../utils/storage';
 const ORDERS_KEY = 'aizabiz_persisted_orders_v3';
 const TRADE_HISTORY_KEY = 'aizabiz_persisted_trade_history_v3';
 
-const persist = <T>(key: string, value: T[]) => {
+const persistOrders = (key: string, value: Order[]) => {
   if (value.length > 0) {
     safeStorage.setJson(key, value);
   } else {
@@ -13,13 +13,15 @@ const persist = <T>(key: string, value: T[]) => {
   }
 };
 
-// Mirrors orders and trade history into localStorage so a refresh keeps them.
+// Mirrors orders and permanent trade history into localStorage so a refresh keeps them.
 export const usePersistedCollections = (orders: Order[], tradeHistory: Position[]) => {
   useEffect(() => {
-    persist(ORDERS_KEY, orders);
+    persistOrders(ORDERS_KEY, orders);
   }, [orders]);
 
   useEffect(() => {
-    persist(TRADE_HISTORY_KEY, tradeHistory);
+    if (tradeHistory.length > 0) {
+      safeStorage.setJson(TRADE_HISTORY_KEY, tradeHistory);
+    }
   }, [tradeHistory]);
 };

@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import type { Holding, Position } from '../../types';
 import { calculateTradeCharges } from '../../utils/indicators';
+import { getIstDateKey, getTodayIstDateString } from '../../utils/istTime';
 
 export interface AccountSummary {
   totalGrossProfit: number;
@@ -48,10 +49,7 @@ export function useOrderBookSummary(
   const totalHoldingsPnLPercent =
     totalHoldingsInvested > 0 ? (totalHoldingsPnL / totalHoldingsInvested) * 100 : 0;
 
-  const todayIst = useMemo(
-    () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }),
-    [],
-  );
+  const todayIst = useMemo(() => getTodayIstDateString(), []);
 
   // Compute combined Summary Stats: Separate Today's Trading Performance and Total Cumulative Performance
   const accountSummary = useMemo(() => {
@@ -78,12 +76,24 @@ export function useOrderBookSummary(
         /\b(CE|PE)\b/i.test(p.symbol || '') ||
         String(p.instrumentKey || '').includes('FO'),
       );
-      const buyP = Number(p.buyPrice || 0);
-      const curP = Number(p.currentLTP || buyP);
+      const isShort = p.type === 'SELL';
+      const entryP = Number(p.buyPrice || 0);
+      const curP = Number(p.currentLTP || entryP);
       const qty = Math.max(1, Number(p.quantity || 1));
-      const pnl = p.pnl !== undefined ? Number(p.pnl) : (curP - buyP) * qty;
-      const chg = calculateTradeCharges(buyP, qty, isOpt, curP, p.instrumentKey || p.symbol);
-      const entrySideChg = p.type === 'SELL' ? chg.sellCharges : chg.buyCharges;
+      const pnl =
+        p.pnl !== undefined
+          ? Number(p.pnl)
+          : isShort
+            ? (entryP - curP) * qty
+            : (curP - entryP) * qty;
+      const chg = calculateTradeCharges(
+        isShort ? curP : entryP,
+        qty,
+        isOpt,
+        isShort ? entryP : curP,
+        p.instrumentKey || p.symbol,
+      );
+      const entrySideChg = isShort ? chg.sellCharges : chg.buyCharges;
 
       openBuyBrokeragePaid += entrySideChg;
       openGrossMtm += pnl;
@@ -96,16 +106,27 @@ export function useOrderBookSummary(
         /\b(CE|PE)\b/i.test(t.symbol || '') ||
         String(t.instrumentKey || '').includes('FO'),
       );
-      const buyP = Number(t.buyPrice || 0);
-      const sellP = Number(t.sellPrice || t.currentLTP || buyP);
+      const isShort = t.type === 'SELL';
+      const entryP = Number(t.buyPrice || 0);
+      const exitP = Number(t.sellPrice || t.currentLTP || entryP);
       const qty = Math.max(1, Number(t.quantity || 1));
-      const pnl = t.realizedPnL !== undefined ? Number(t.realizedPnL) : (sellP - buyP) * qty;
+      const pnl =
+        t.realizedPnL !== undefined
+          ? Number(t.realizedPnL)
+          : isShort
+            ? (entryP - exitP) * qty
+            : (exitP - entryP) * qty;
 
       const chg =
         Number(t.brokerageCharges) > 0
           ? Number(t.brokerageCharges)
-          : calculateTradeCharges(buyP, qty, isOpt, sellP, t.instrumentKey || t.symbol)
-              .roundTripCharges;
+          : calculateTradeCharges(
+              isShort ? exitP : entryP,
+              qty,
+              isOpt,
+              isShort ? entryP : exitP,
+              t.instrumentKey || t.symbol,
+            ).roundTripCharges;
       totalBrokerageCharges += chg;
 
       if (pnl > 0) {
@@ -118,13 +139,10 @@ export function useOrderBookSummary(
 
       // Check if trade was opened today in IST
       const tradeDate =
-        t.openedAtMs && !isNaN(Number(t.openedAtMs))
-          ? new Date(Number(t.openedAtMs)).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
-          : t.openedAt && !isNaN(new Date(t.openedAt).getTime())
-            ? new Date(t.openedAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
-            : t.closeTime
-              ? new Date(t.closeTime).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
-              : todayIst;
+        getIstDateKey(t.openedAtMs) ||
+        getIstDateKey(t.openedAt) ||
+        getIstDateKey(t.closeTime) ||
+        todayIst;
 
       if (tradeDate === todayIst) {
         todayTradesCount += 1;

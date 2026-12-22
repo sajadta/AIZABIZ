@@ -1,4 +1,5 @@
 import { useCallback } from 'react';
+import { formatIstTime } from '../utils/istTime';
 import type {
   CandleData,
   ExecutionMode,
@@ -15,6 +16,7 @@ import {
   calculateAffordableLotsWithBrokerage,
 } from '../utils/indicators';
 import { soundEngine } from '../utils/audioAlerts';
+import { apiFetch } from '../utils/terminalAuth';
 
 interface GeminiAnalysisParams {
   currentQuote: StockQuote | null | undefined;
@@ -117,7 +119,7 @@ export const useGeminiAnalysis = ({
 
     const lastCandle: Partial<CandleData> = candles[candles.length - 1] ?? {};
     try {
-      const res = await fetch('/api/gemini/market-analysis', {
+      const res = await apiFetch('/api/gemini/market-analysis', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -192,7 +194,7 @@ export const useGeminiAnalysis = ({
         `സൂപ്പർട്രെൻഡ് ഇൻഡിക്കേറ്റർ ട്രെൻഡിനൊപ്പം അനുകൂലമായി നിലകൊള്ളുന്നു.`,
       ],
       catalyst: 'Intraday Order Book Imbalance & Liquidity Sweep',
-      analyzedAt: new Date().toLocaleTimeString('en-IN'),
+      analyzedAt: formatIstTime(),
     });
     setAiLoading(false);
   }, [

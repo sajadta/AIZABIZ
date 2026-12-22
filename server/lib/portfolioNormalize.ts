@@ -1,4 +1,5 @@
 import { computeOpenFifoPositionsFromOrders, type OpenFifoLotSummary } from './upstoxHistory';
+import { formatIstTimeString } from './history/timeUtils';
 
 import { isDeliverySoldHoldingPosition, isOptionInstrument } from './portfolioGuards';
 
@@ -31,6 +32,15 @@ export interface NormalizedLivePosition {
   lockedStopLossPrice?: number;
   brokerageCharges?: number;
   brokerageSource?: string;
+  entryDelta?: number;
+  entryGamma?: number;
+  entryTheta?: number;
+  entryIv?: number;
+  entryOi?: number;
+  entryBidAskRatio?: number;
+  entryCallWallStrike?: number;
+  entryPutWallStrike?: number;
+  underlyingInstrumentKey?: string;
 }
 
 export function normalizeUpstoxShortTermPosition(
@@ -43,6 +53,15 @@ export function normalizeUpstoxShortTermPosition(
     lockedStopLossPrice?: number;
     brokerageCharges?: number;
     brokerageSource?: string;
+    entryDelta?: number;
+    entryGamma?: number;
+    entryTheta?: number;
+    entryIv?: number;
+    entryOi?: number;
+    entryBidAskRatio?: number;
+    entryCallWallStrike?: number;
+    entryPutWallStrike?: number;
+    underlyingInstrumentKey?: string;
   },
   openLotCost?: OpenFifoLotSummary | null,
 ): NormalizedLivePosition | null {
@@ -146,8 +165,8 @@ export function normalizeUpstoxShortTermPosition(
     isBotManaged: Boolean(openLotCost?.isBotManaged),
     isBtstHoldRecommended: false,
     openedAt: resolvedOpenedMs
-      ? new Date(resolvedOpenedMs).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' })
-      : new Date().toLocaleTimeString('en-IN'),
+      ? formatIstTimeString(resolvedOpenedMs)
+      : formatIstTimeString(),
     ...(resolvedOpenedMs ? { openedAtMs: resolvedOpenedMs } : {}),
     ...(tracker
       ? {
@@ -158,6 +177,15 @@ export function normalizeUpstoxShortTermPosition(
           lockedStopLossPrice: tracker.lockedStopLossPrice,
           brokerageCharges: tracker.brokerageCharges,
           brokerageSource: tracker.brokerageSource,
+          ...(tracker.entryDelta !== undefined ? { entryDelta: tracker.entryDelta } : {}),
+          ...(tracker.entryGamma !== undefined ? { entryGamma: tracker.entryGamma } : {}),
+          ...(tracker.entryTheta !== undefined ? { entryTheta: tracker.entryTheta } : {}),
+          ...(tracker.entryIv !== undefined ? { entryIv: tracker.entryIv } : {}),
+          ...(tracker.entryOi !== undefined ? { entryOi: tracker.entryOi } : {}),
+          ...(tracker.entryBidAskRatio !== undefined ? { entryBidAskRatio: tracker.entryBidAskRatio } : {}),
+          ...(tracker.entryCallWallStrike !== undefined ? { entryCallWallStrike: tracker.entryCallWallStrike } : {}),
+          ...(tracker.entryPutWallStrike !== undefined ? { entryPutWallStrike: tracker.entryPutWallStrike } : {}),
+          ...(tracker.underlyingInstrumentKey ? { underlyingInstrumentKey: tracker.underlyingInstrumentKey } : {}),
         }
       : {}),
   };

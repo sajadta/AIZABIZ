@@ -3,6 +3,7 @@ import { botConfig, paperTradeHistory, getCachedUpstoxLiveMargin } from '../../.
 import { calculateTradeCharges } from '../../../../src/utils/indicators';
 import { pairLiveDayOrders, getCachedLiveDayOrders } from '../../../lib/upstoxHistory';
 import { getPaperInitialCapital } from '../../persistence';
+import { computePaperNetRealizedPnL } from './capitalSizing';
 
 export interface LiveDayClosedTrades {
   timestamp: number;
@@ -24,6 +25,7 @@ export function getTradeNetPnL(trade: any): number {
           qty,
           trade.isOption !== false,
           Number(trade.sellPrice || trade.buyPrice || 0),
+          trade.instrumentKey || trade.symbol,
         ).roundTripCharges;
   return Number((gross - charges).toFixed(2));
 }
@@ -117,9 +119,10 @@ export function computeSessionCircuitMetrics(cache: LiveDayClosedTrades): Sessio
     activeSessionTrades.reduce((acc, trade) => acc + getTradeNetPnL(trade), 0).toFixed(2),
   );
   const paperCapitalBase = getPaperInitialCapital();
-  const paperSessionPnL = paperTradeHistory
-    .filter((t: any) => !t.mode || t.mode === 'PAPER_TRADING')
-    .reduce((sum: number, t: any) => sum + getTradeNetPnL(t), 0);
+  const paperSessionPnL = computePaperNetRealizedPnL({
+    paperBalanceResetAt: Number(botConfig.paperBalanceResetAt || 0),
+    paperTradeHistory,
+  });
   const liveMarginInfo = getCachedUpstoxLiveMargin();
   const liveTotalAccountEquity =
     Number(liveMarginInfo.margin || 0) + Math.max(0, Number(liveMarginInfo.utilizedMargin || 0));

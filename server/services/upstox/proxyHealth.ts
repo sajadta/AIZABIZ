@@ -4,6 +4,7 @@ import { FIXED_PRIMARY_IP, FIXED_SECONDARY_IP } from '../upstoxTransportConstant
 import { transportState, upstoxIpv4Agent } from './transportState';
 import { getConfiguredProxyUrl, getDetectedContainerIp } from './proxyUrl';
 import { testProxyConnectivity } from './proxyConnectivityProbe';
+import { maskProxyUrl } from '../../lib/securityLock';
 
 export { getConfiguredProxyUrl, getDetectedContainerIp } from './proxyUrl';
 export { testProxyConnectivity } from './proxyConnectivityProbe';
@@ -84,11 +85,11 @@ export function getProxyStatusSummary() {
   const isOnline = isProxyCurrentlyOnline();
   const detectedContainerIp = transportState.containerIp.ip || '';
   return {
-    configuredProxy: configured,
+    configuredProxy: maskProxyUrl(configured),
     isProxyActive: isOnline,
     tcpOpen: transportState.proxyHealth.tcpOpen,
     activeIp: isOnline
-      ? transportState.proxyHealth.detectedIp || FIXED_PRIMARY_IP
+      ? transportState.proxyHealth.detectedIp || FIXED_PRIMARY_IP || detectedContainerIp
       : detectedContainerIp || FIXED_SECONDARY_IP,
     containerIp: detectedContainerIp || 'Detecting...',
     primaryStaticIp: FIXED_PRIMARY_IP,

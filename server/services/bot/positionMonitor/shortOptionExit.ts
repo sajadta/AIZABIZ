@@ -16,7 +16,10 @@ import {
 import { calculateTradeCharges } from '../../../../src/utils/indicators';
 import { invalidateCachedLiveDayOrders } from '../../../lib/upstoxHistory';
 import { placeUpstoxOrderIpv4 } from '../../upstoxTransport';
+import { sendTelegramNotification } from '../../notifications';
 import { savePostgresDb } from '../../persistence';
+import { recordClosedTradeToHistory } from '../../tradeHistoryArchive';
+import { formatIstTimeString } from '../../../lib/history/timeUtils';
 
 interface ShortOptionContext {
   token: string;
@@ -24,8 +27,8 @@ interface ShortOptionContext {
   isBtstHoldRecommended: boolean;
 }
 
-// Word-boundary match: `RELIANCE`.includes('CE') must not look like a call option.
-const OPTION_SYMBOL_RE = /\b(CE|PE)\b/;
+// Match both spaced ("NIFTY 25000 CE") and compact Upstox ("NIFTY2531325000CE") symbols without matching "RELIANCE".
+const OPTION_SYMBOL_RE = /(?:\b|\d)(CE|PE)(?:\b|$)/i;
 
 export const isShortOptionPosition = (pos: any): boolean =>
   (pos.type === 'SELL' || pos.transactionType === 'SELL') &&
@@ -42,7 +45,13 @@ export async function handleShortOptionExit(
   pos.lowestLTP = Math.min(pos.lowestLTP || pos.buyPrice, ltpShort);
   const qtyShort = Math.max(1, Number(pos.quantity || 1));
   const shortGrossPnL = (pos.buyPrice - ltpShort) * qtyShort;
-  const shortCharges = calculateTradeCharges(pos.buyPrice, qtyShort, true, ltpShort);
+  const shortCharges = calculateTradeCharges(
+    pos.buyPrice,
+    qtyShort,
+    true,
+    ltpShort,
+    pos.instrumentKey || pos.symbol,
+  );
   const shortNetPnL = shortGrossPnL - shortCharges.roundTripCharges;
   const peakShortGross = (pos.buyPrice - (pos.lowestLTP || ltpShort)) * qtyShort;
   const peakShortNet = peakShortGross - shortCharges.roundTripCharges;
@@ -104,49 +113,74 @@ export async function handleShortOptionExit(
     ltpShort >= dynamicShortStopPrice ||
     ltpShort <= shortTargetPrice
   ) {
-    // Honour the stop-loss cap price (dynamicShortStopPrice) in Paper Mode so 1-second tick jumps never exceed the ₹400 max loss cap!
-
+    const isPaperShort = pos.mode === 'PAPER_TRADING' || paperPositions.some((p) => p.id === pos.id);
     const exitPx =
-      ltpShort >= dynamicShortStopPrice && dynamicShortStopPrice > 0
+      isPaperShort && ltpShort >= dynamicShortStopPrice && dynamicShortStopPrice > 0
         ? Number(Math.min(ltpShort, dynamicShortStopPrice).toFixed(2))
         : Number(ltpShort.toFixed(2));
+    const exitCharges = calculateTradeCharges(exitPx, qtyShort, true, pos.buyPrice, pos.instrumentKey || pos.symbol);
     const finalGross = Number(((pos.buyPrice - exitPx) * qtyShort).toFixed(2));
-    const finalNet = Number((finalGross - shortCharges.roundTripCharges).toFixed(2));
+    const finalNet = Number((finalGross - exitCharges.roundTripCharges).toFixed(2));
 
-    // CRITICAL: Stamp getLastTradeExitTime() & recentClosedStrikes so Option Selling exits also enforce the 3-minute cooldown & 30-minute loss re-entry ban!
-    setLastTradeExitTime(Date.now());
-    if (pos.instrumentKey) {
-      recentClosedStrikes[pos.instrumentKey] = {
-        exitTime: Date.now(),
-        highestLTP: Math.max(pos.buyPrice, exitPx),
-        sellPrice: finalGross >= 0 ? pos.buyPrice * 1.01 : pos.buyPrice * 0.95,
-      };
-    }
     const shortExitReason =
       ltpShort <= shortTargetPrice
         ? `[OPTION SELLING THETA TARGET HIT] ${pos.symbol} decayed from ₹${pos.buyPrice} to ₹${exitPx} -> Locked +₹${finalNet.toFixed(2)} Net Profit!`
         : finalNet >= 0
           ? `[OPTION SELLING TRAILING SL LOCKED] ${pos.symbol} exited at ₹${exitPx} -> Locked +₹${finalNet.toFixed(2)} Net Profit!`
           : `[OPTION SELLING STOP-LOSS CAP] ${pos.symbol} rose to ₹${exitPx} (SL ₹${dynamicShortStopPrice}) -> Capped loss early!`;
-    botLogs.unshift({
-      id: Date.now().toString(),
-      time: new Date().toLocaleTimeString(),
-      message: shortExitReason,
-      type: finalGross >= 0 ? 'SUCCESS' : 'ERROR',
-    });
-    if (botLogs.length > 200) botLogs.length = 200;
 
-    if (pos.mode === 'PAPER_TRADING' || paperPositions.some((p) => p.id === pos.id)) {
+    let exitSucceeded = false;
+
+    if (isPaperShort) {
       const closedShort = paperPositions.find((p) => p.id === pos.id);
       if (closedShort) {
         closedShort.sellPrice = exitPx;
         closedShort.realizedPnL = finalGross;
-        closedShort.brokerageCharges = shortCharges.roundTripCharges;
+        closedShort.brokerageCharges = exitCharges.roundTripCharges;
         closedShort.netRealizedPnL = finalNet;
         closedShort.exitReason = shortExitReason;
         closedShort.closeTime = new Date().toISOString();
-        paperTradeHistory.unshift(closedShort);
+        closedShort.mode = 'PAPER_TRADING';
+        recordClosedTradeToHistory(paperTradeHistory, closedShort);
       }
+      paperOrders.unshift({
+        id: 'ORD' + Date.now(),
+        orderId: 'PAP_' + Date.now().toString().slice(-6),
+        positionId: closedShort?.id || pos.id,
+        symbol: pos.symbol,
+        instrumentKey: pos.instrumentKey,
+        transactionType: 'BUY',
+        type: 'BUY',
+        orderType: 'MARKET',
+        productType: pos.productType || 'INTRADAY',
+        quantity: qtyShort,
+        buyPrice: pos.buyPrice,
+        sellPrice: exitPx,
+        price: exitPx,
+        executedPrice: exitPx,
+        realizedPnL: finalGross,
+        brokerageCharges: exitCharges.roundTripCharges,
+        netRealizedPnL: finalNet,
+        status: 'COMPLETE',
+        timestamp: formatIstTimeString(),
+        time: new Date().toISOString(),
+        mode: 'PAPER_TRADING',
+        isOption: true,
+      });
+      const matchingSellOrder = paperOrders.find(
+        (o) =>
+          (o.mode === 'PAPER_TRADING' || !o.mode) &&
+          (o.transactionType === 'SELL' || o.type === 'SELL') &&
+          (o.positionId === (closedShort?.id || pos.id) || (o.symbol === pos.symbol && !o.sellPrice)),
+      );
+      if (matchingSellOrder) {
+        matchingSellOrder.positionId = closedShort?.id || pos.id;
+        matchingSellOrder.sellPrice = exitPx;
+        matchingSellOrder.realizedPnL = finalGross;
+        matchingSellOrder.brokerageCharges = exitCharges.roundTripCharges;
+        matchingSellOrder.netRealizedPnL = finalNet;
+      }
+      if (paperOrders.length > 200) paperOrders.length = 200;
       paperPositions.splice(
         0,
         paperPositions.length,
@@ -155,6 +189,7 @@ export async function handleShortOptionExit(
       savePostgresDb().catch(() => {
         /* ignore */
       });
+      exitSucceeded = true;
     } else if (botConfig.mode === 'UPSTOX_LIVE' && token) {
       try {
         const buyBackRes = await placeUpstoxOrderIpv4(
@@ -197,34 +232,39 @@ export async function handleShortOptionExit(
             price: exitPx,
             executedPrice: exitPx,
             realizedPnL: finalGross,
-            brokerageCharges: shortCharges.roundTripCharges,
+            brokerageCharges: exitCharges.roundTripCharges,
             netRealizedPnL: finalNet,
             status: 'COMPLETE',
-            timestamp: new Date().toLocaleTimeString('en-IN'),
+            timestamp: formatIstTimeString(),
             time: new Date().toISOString(),
             mode: 'UPSTOX_LIVE',
           });
           if (paperOrders.length > 200) paperOrders.length = 200;
-          paperTradeHistory.unshift({
+          recordClosedTradeToHistory(paperTradeHistory, {
             id: pos.id || 'LIVE_' + Date.now(),
             symbol: pos.symbol,
             instrumentKey: pos.instrumentKey,
+            type: 'SELL',
+            productType: pos.productType || 'DELIVERY',
             quantity: qtyShort,
             buyPrice: pos.buyPrice,
             sellPrice: exitPx,
             currentLTP: exitPx,
             realizedPnL: finalGross,
-            brokerageCharges: shortCharges.roundTripCharges,
+            brokerageCharges: exitCharges.roundTripCharges,
             netRealizedPnL: finalNet,
             pnl: finalGross,
+            exitReason: shortExitReason,
+            openedAt: pos.openedAt || (pos.openedAtMs ? formatIstTimeString(pos.openedAtMs) : undefined),
+            openedAtMs: pos.openedAtMs,
             closeTime: new Date().toISOString(),
             mode: 'UPSTOX_LIVE',
             isOption: true,
           });
-          if (paperTradeHistory.length > 200) paperTradeHistory.length = 200;
           savePostgresDb().catch(() => {
             /* ignore */
           });
+          exitSucceeded = true;
         } else {
           let errDetail =
             buyBackRes?.errors?.[0]?.message || buyBackRes?.message || JSON.stringify(buyBackRes);
@@ -233,22 +273,81 @@ export async function handleShortOptionExit(
             errDetail.includes('34.96.48') ||
             errDetail.includes('UDAPI1154')
           ) {
-            const { getDetectedContainerIp } = await import('../../upstoxTransport');
+            const { getDetectedContainerIp, FIXED_PRIMARY_IP } = await import('../../upstoxTransport');
             const liveIpNow = await getDetectedContainerIp();
-            errDetail = `⚠️ Upstox static IP restriction: Whitelist ${liveIpNow ? `34.180.11.27, ${liveIpNow}` : '34.180.11.27'} in Upstox Developer Console. (${errDetail})`;
+            const ipHint = [FIXED_PRIMARY_IP, liveIpNow].filter(Boolean).join(', ') || 'server outbound IP';
+            errDetail = `⚠️ Upstox static IP restriction: Whitelist ${ipHint} in Upstox Developer Console. (${errDetail})`;
           }
           botLogs.unshift({
             id: Date.now().toString(),
-            time: new Date().toLocaleTimeString(),
+            time: formatIstTimeString(),
             message: `[UPSTOX LIVE SHORT EXIT REJECTED] Buy-back for ${pos.symbol} rejected: ${errDetail}`,
             type: 'ERROR',
           });
           if (botLogs.length > 200) botLogs.length = 200;
+          sendTelegramNotification(
+            `🔴 <b>UPSTOX LIVE SHORT EXIT FAILED</b>\n\n` +
+              `⚠️ Could not buy back short position: <code>${pos.symbol}</code>\n` +
+              `❌ Reason: ${errDetail}`,
+          ).catch(() => {
+            /* ignore */
+          });
+          return false;
         }
       } catch (e: any) {
-        console.error('Error executing live short option exit:', e);
+        const errMsg = e?.message || 'Network/API error during live short exit';
+        botLogs.unshift({
+          id: Date.now().toString(),
+          time: formatIstTimeString(),
+          message: `[UPSTOX LIVE SHORT EXIT ERROR] ${pos.symbol}: ${errMsg}`,
+          type: 'ERROR',
+        });
+        if (botLogs.length > 200) botLogs.length = 200;
+        sendTelegramNotification(
+          `🔴 <b>UPSTOX LIVE SHORT EXIT FAILED</b>\n\n` +
+            `⚠️ Could not buy back short position: <code>${pos.symbol}</code>\n` +
+            `❌ Reason: ${errMsg}`,
+        ).catch(() => {
+          /* ignore */
+        });
+        return false;
       }
     }
+
+    if (!exitSucceeded) {
+      return false;
+    }
+
+    // Stamp cooldowns, logs, and Telegram alert ONLY after confirmed exit
+    setLastTradeExitTime(Date.now());
+    if (pos.instrumentKey) {
+      recentClosedStrikes[pos.instrumentKey] = {
+        exitTime: Date.now(),
+        highestLTP: Math.max(pos.buyPrice, exitPx),
+        buyPrice: pos.buyPrice,
+        sellPrice: exitPx,
+        netRealizedPnL: finalNet,
+      };
+    }
+    botLogs.unshift({
+      id: Date.now().toString(),
+      time: formatIstTimeString(),
+      message: shortExitReason,
+      type: finalGross >= 0 ? 'SUCCESS' : 'ERROR',
+    });
+    if (botLogs.length > 200) botLogs.length = 200;
+
+    const shortPnlPct = pos.buyPrice > 0 ? ((pos.buyPrice - exitPx) / pos.buyPrice) * 100 : 0;
+    sendTelegramNotification(
+      `${finalNet >= 0 ? '🎉 <b>SHORT OPTION PROFIT BOOKED</b>' : '⚠️ <b>SHORT OPTION STOP-LOSS EXIT</b>'}\n\n` +
+        `📊 <b>Symbol:</b> <code>${pos.symbol}</code>\n` +
+        `💵 <b>Gross PnL:</b> ${finalGross >= 0 ? '+' : ''}₹${finalGross.toFixed(2)} | <b>Net PnL:</b> ${finalNet >= 0 ? '+' : ''}₹${finalNet.toFixed(2)} (${shortPnlPct.toFixed(2)}%)\n` +
+        `🛡️ <b>Exit Reason:</b> ${shortExitReason}\n` +
+        `⏰ <b>Time:</b> ${formatIstTimeString()} IST`,
+    ).catch(() => {
+      /* ignore */
+    });
+
     return true;
   }
   return false;

@@ -1,8 +1,8 @@
 import { useEffect } from 'react';
 import type { StockQuote } from '../types';
 import { deduplicateQuotes } from '../utils/quotes';
-import { safeStorage } from '../utils/storage';
 import { INITIAL_WATCHLIST_SYMBOLS } from '../data/initialWatchlist';
+import { apiFetch } from '../utils/terminalAuth';
 
 interface UseLiveQuotesParams {
   accessToken: string;
@@ -32,13 +32,13 @@ export const useLiveQuotes = ({
       activeQuotesCtrl = ctrl;
       const timeoutId = setTimeout(() => ctrl.abort(), 5000);
       try {
-        const token = accessToken || safeStorage.getItem('upstox_daily_token') || '';
+        const token = accessToken || '';
         const headers: Record<string, string> = {};
         if (token) {
           headers['Authorization'] = `Bearer ${token}`;
         }
 
-        const res = await fetch('/api/market/quotes', { headers, signal: ctrl.signal });
+        const res = await apiFetch('/api/market/quotes', { headers, signal: ctrl.signal });
         if (res.ok && isMounted) {
           const data = await res.json();
           const quotesList = Array.isArray(data)

@@ -22,8 +22,10 @@ jobs:
       with:
         node-version: ${{ matrix.node-version }}
 
-    - name: Build
+    - name: Verify & Build
       run: |
-        npm install
+        npm ci || npm install
         npm run typecheck
+        npm run lint
+        npm test
         npm run build

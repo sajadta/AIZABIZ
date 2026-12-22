@@ -1,6 +1,7 @@
 // Trade-performance aggregation helpers for the performance overview card.
 import type { Position, Language } from '../../types';
 import { calculateTradeCharges } from '../../utils/indicators';
+import { getIstDateKey, toEpochMs } from '../../utils/istTime';
 
 export type PerformanceMetrics = ReturnType<typeof computeMetrics>;
 
@@ -47,6 +48,7 @@ export function computeMetrics(trades: Position[]) {
   let maxDurationMs = 0;
 
   trades.forEach((trade) => {
+    const isShort = trade.type === 'SELL';
     const buyP = Number(trade.buyPrice || 0);
     const sellP = Number(trade.sellPrice || trade.currentLTP || buyP);
     const qty = Math.max(1, Number(trade.quantity || 1));
@@ -58,7 +60,9 @@ export function computeMetrics(trades: Position[]) {
         ? Number(trade.realizedPnL)
         : trade.pnl !== undefined
           ? Number(trade.pnl)
-          : (sellP - buyP) * qty;
+          : isShort
+            ? (buyP - sellP) * qty
+            : (sellP - buyP) * qty;
     totalRealizedPnL += pnl;
 
     const isOpt = Boolean(
@@ -69,8 +73,13 @@ export function computeMetrics(trades: Position[]) {
     const tradeCharges =
       Number(trade.brokerageCharges) > 0
         ? Number(trade.brokerageCharges)
-        : calculateTradeCharges(buyP, qty, isOpt, sellP, trade.instrumentKey || trade.symbol)
-            .roundTripCharges;
+        : calculateTradeCharges(
+            isShort ? sellP : buyP,
+            qty,
+            isOpt,
+            isShort ? buyP : sellP,
+            trade.instrumentKey || trade.symbol,
+          ).roundTripCharges;
     totalBrokerageCharges += tradeCharges;
 
     if (pnl > 0) {
@@ -83,16 +92,15 @@ export function computeMetrics(trades: Position[]) {
       breakEvenTrades += 1;
     }
 
-    // Calculate trade duration
-    const startTime = trade.openedAt
-      ? new Date(trade.openedAt).getTime()
-      : trade.openTime
-        ? new Date(trade.openTime).getTime()
-        : trade.timestamp
-          ? new Date(trade.timestamp).getTime()
-          : 0;
+    // Calculate trade duration (prefer numeric openedAtMs before formatted openedAt)
+    const startTime =
+      toEpochMs(trade.openedAtMs) ??
+      toEpochMs(trade.openedAt) ??
+      toEpochMs(trade.openTime) ??
+      toEpochMs(trade.timestamp) ??
+      0;
 
-    const endTime = trade.closeTime ? new Date(trade.closeTime).getTime() : 0;
+    const endTime = toEpochMs(trade.closeTime) ?? 0;
 
     if (startTime > 0 && endTime > 0 && endTime >= startTime) {
       const duration = endTime - startTime;
@@ -146,16 +154,12 @@ export function computeMetrics(trades: Position[]) {
 }
 
 export function getTradeSessionDate(t: Position, todayIst: string) {
-  if (t.openedAtMs && !isNaN(Number(t.openedAtMs))) {
-    return new Date(Number(t.openedAtMs)).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-  }
-  if (t.openedAt && !isNaN(new Date(t.openedAt).getTime())) {
-    return new Date(t.openedAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-  }
-  if (t.closeTime && !isNaN(new Date(t.closeTime).getTime())) {
-    return new Date(t.closeTime).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-  }
-  return todayIst;
+  return (
+    getIstDateKey(t.openedAtMs) ||
+    getIstDateKey(t.openedAt) ||
+    getIstDateKey(t.closeTime) ||
+    todayIst
+  );
 }
 
 export function formatDurationString(ms: number, language: Language) {

@@ -32,14 +32,25 @@ export const OnboardingSetupModal: React.FC<OnboardingSetupModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
 
+    const existingTgToken = defaultBotConfig?.telegramBotToken || '';
     setTelegramBotToken(
-      defaultBotConfig?.telegramBotToken || safeStorage.getItem('algo_tg_token') || '',
+      existingTgToken && existingTgToken !== '••••••••'
+        ? existingTgToken
+        : defaultBotConfig?.hasTelegramBotToken
+          ? '••••••••'
+          : '',
     );
     setTelegramChatId(
       defaultBotConfig?.telegramChatId || safeStorage.getItem('algo_tg_chat') || '',
     );
     setUpstoxApiKey(defaultApiConfig?.apiKey || safeStorage.getItem('algo_upstox_key') || '');
-    setUpstoxApiSecret(defaultApiConfig?.apiSecret || '');
+    setUpstoxApiSecret(
+      defaultApiConfig?.apiSecret && defaultApiConfig.apiSecret !== '••••••••'
+        ? defaultApiConfig.apiSecret
+        : defaultApiConfig?.hasApiSecret
+          ? '••••••••'
+          : '',
+    );
     setRedirectUri(
       defaultApiConfig?.redirectUri ||
         safeStorage.getItem('algo_upstox_redirect') ||
@@ -51,7 +62,7 @@ export const OnboardingSetupModal: React.FC<OnboardingSetupModalProps> = ({
 
   const handleSave = () => {
     safeStorage.setItem('app_setup_complete', 'true');
-    safeStorage.setItem('algo_tg_token', telegramBotToken);
+    safeStorage.removeItem('algo_tg_token');
     safeStorage.setItem('algo_tg_chat', telegramChatId);
     safeStorage.setItem('algo_upstox_key', upstoxApiKey);
     safeStorage.removeItem('algo_upstox_secret');

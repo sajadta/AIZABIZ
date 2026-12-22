@@ -74,9 +74,14 @@ export function buildMtfTrend(
   const bothPrevRed = lastBar.close < lastBar.open && prevBar.close < prevBar.open;
   const bothPrevGreen = lastBar.close > lastBar.open && prevBar.close > prevBar.open;
 
+  const lastBarRange = Math.max(0.01, lastBar.high - lastBar.low);
+  const lastBarCloseFromLow = (currentLtp - lastBar.low) / lastBarRange;
+  const lastBarCloseFromHigh = (lastBar.high - currentLtp) / lastBarRange;
+
   if (
     !bothPrevRed &&
     (isLastBarGreen || currentLtp > prevBar.high) &&
+    lastBarCloseFromLow >= 0.35 &&
     (isHigherHigh ||
       (isHigherLow && currentLtp > prevBar.close) ||
       currentLtp > Math.max(prevBar.high, prevBar.close)) &&
@@ -87,6 +92,7 @@ export function buildMtfTrend(
   if (
     !bothPrevGreen &&
     (isLastBarRed || currentLtp < prevBar.low) &&
+    lastBarCloseFromHigh >= 0.35 &&
     (isLowerLow ||
       (isLowerHigh && currentLtp < prevBar.close) ||
       currentLtp < Math.min(prevBar.low, prevBar.close)) &&

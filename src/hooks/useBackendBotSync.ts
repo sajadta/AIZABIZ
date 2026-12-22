@@ -1,8 +1,10 @@
 import { useEffect } from 'react';
 import type { BotLog, TradingSignal } from '../types';
-import { safeStorage } from '../utils/storage';
+import { apiFetch } from '../utils/terminalAuth';
+import { formatIstTime } from '../utils/istTime';
 
 interface UseBackendBotSyncParams {
+  isTerminalLocked?: boolean;
   accessToken: string;
   selectedSymbol: string;
   lastLivePositionsAtRef: React.MutableRefObject<number>;
@@ -15,6 +17,7 @@ interface UseBackendBotSyncParams {
 // Polls the 200ms server engine for authoritative bot logs and signals.
 // All automated entries/exits happen server-side, so the UI only mirrors state.
 export const useBackendBotSync = ({
+  isTerminalLocked = false,
   accessToken,
   selectedSymbol,
   lastLivePositionsAtRef,
@@ -24,6 +27,7 @@ export const useBackendBotSync = ({
   setActiveSignal,
 }: UseBackendBotSyncParams) => {
   useEffect(() => {
+    if (isTerminalLocked) return;
     let isMounted = true;
     let inFlightSync = false;
     let activeCtrl: AbortController | null = null;
@@ -35,17 +39,17 @@ export const useBackendBotSync = ({
       activeCtrl = ctrl;
       const timeoutId = setTimeout(() => ctrl.abort(), 5000);
       try {
-        const token = accessToken || safeStorage.getItem('upstox_daily_token') || '';
+        const token = accessToken || '';
         const headers: Record<string, string> = {};
         if (token) {
           headers['Authorization'] = `Bearer ${token}`;
         }
 
         const [logsRes, sigsRes] = await Promise.allSettled([
-          fetch('/api/bot/logs', { headers, signal: ctrl.signal }).then((r) =>
+          apiFetch('/api/bot/logs', { headers, signal: ctrl.signal }).then((r) =>
             r.ok ? r.json() : null,
           ),
-          fetch('/api/bot/signals', { headers, signal: ctrl.signal }).then((r) =>
+          apiFetch('/api/bot/signals', { headers, signal: ctrl.signal }).then((r) =>
             r.ok ? r.json() : null,
           ),
         ]);
@@ -55,7 +59,7 @@ export const useBackendBotSync = ({
         if (logsRes.status === 'fulfilled' && Array.isArray(logsRes.value)) {
           const nextLogs = (logsRes.value as Partial<BotLog>[]).map((l) => ({
             id: l.id || String(Date.now()),
-            timestamp: l.timestamp || l.time || new Date().toLocaleTimeString(),
+            timestamp: l.timestamp || l.time || formatIstTime(),
             message: l.message || '',
             type: l.type || 'INFO',
           }));
@@ -106,6 +110,7 @@ export const useBackendBotSync = ({
       clearInterval(botSyncInterval);
     };
   }, [
+    isTerminalLocked,
     accessToken,
     fetchLivePositions,
     selectedSymbol,

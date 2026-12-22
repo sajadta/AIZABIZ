@@ -9,6 +9,7 @@ import {
   Area,
 } from 'recharts';
 import { Activity } from 'lucide-react';
+import { formatIstTime } from '../utils/istTime';
 
 /** Closed trades as rendered here; only these fields are read. */
 interface AnalyticsTrade {
@@ -41,9 +42,7 @@ export const AdvancedAnalytics = ({ history }: { history: AnalyticsTrade[] }) =>
       name: `Trade ${index + 1}`,
       pnl,
       cumulative: cumulative,
-      time: t.closeTime
-        ? new Date(t.closeTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        : '',
+      time: t.closeTime ? formatIstTime(t.closeTime, { withSeconds: false }) : '',
       symbol: t.symbol,
     };
   });

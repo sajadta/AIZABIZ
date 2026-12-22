@@ -22,6 +22,21 @@ export interface TargetForecast {
   estimatedNetProfitRange: string;
 }
 
+export function computeBoundedRunwayPoints(params: {
+  isBullish: boolean;
+  atr14: number;
+  currentLtp: number;
+  nearestResistance: number;
+  nearestSupport: number;
+}): number {
+  const { isBullish, atr14, currentLtp, nearestResistance, nearestSupport } = params;
+  const safeAtr = Math.max(1, Number(atr14 || 18));
+  const rawDistance = isBullish ? nearestResistance - currentLtp : currentLtp - nearestSupport;
+  const minRunway = safeAtr * 1.8;
+  const maxIntradayRunway = Math.max(safeAtr * 4.5, currentLtp * 0.0055);
+  return Number(Math.min(maxIntradayRunway, Math.max(minRunway, rawDistance)).toFixed(2));
+}
+
 export function buildTargetForecast(input: TargetForecastInput): TargetForecast {
   const {
     isBullish,
@@ -42,12 +57,13 @@ export function buildTargetForecast(input: TargetForecastInput): TargetForecast 
   };
 
   // Calculate Realistic Target Price & Time-to-Target Forecast ("എപ്പോൾ, എത്ര രൂപ വരെ ലാഭത്തിലാകും?")
-  const clearRunwayPoints = Number(
-    (isBullish
-      ? Math.max(atr14 * 1.8, nearestResistance - currentLtp)
-      : Math.max(atr14 * 1.8, currentLtp - nearestSupport)
-    ).toFixed(2),
-  );
+  const clearRunwayPoints = computeBoundedRunwayPoints({
+    isBullish,
+    atr14,
+    currentLtp,
+    nearestResistance,
+    nearestSupport,
+  });
   const absDeltaForForecast = Math.abs(optionMetrics?.delta ?? 0.52);
   const gammaForForecast = Math.abs(optionMetrics?.gamma ?? 0.0015);
   const estOptionGainPts = Number(
@@ -58,10 +74,10 @@ export function buildTargetForecast(input: TargetForecastInput): TargetForecast 
     ).toFixed(2),
   );
   const estimatedMaxOptionPrice = Number((optEntry + estOptionGainPts).toFixed(2));
-  const estMinsLow = Math.max(2, Math.round(clearRunwayPoints / Math.max(1, atr14 * 1.1)));
-  const estMinsHigh = Math.min(
-    25,
-    Math.max(estMinsLow + 3, Math.round(clearRunwayPoints / Math.max(1, atr14 * 0.55))),
+  const estMinsLow = Math.min(22, Math.max(2, Math.round(clearRunwayPoints / Math.max(1, atr14 * 1.1))));
+  const estMinsHigh = Math.max(
+    estMinsLow + 3,
+    Math.min(35, Math.round(clearRunwayPoints / Math.max(1, atr14 * 0.55))),
   );
   const estimatedMinutesToTarget = `${estMinsLow}–${estMinsHigh} mins`;
   const effectiveLotsForEst = Math.max(1, optionMetrics?.affordableLots || 1);

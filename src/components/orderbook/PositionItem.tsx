@@ -2,6 +2,7 @@ import React from 'react';
 import { Briefcase, TrendingUp, TrendingDown, Clock, BarChart2, Zap, Target } from 'lucide-react';
 import type { ChartTradeContext, Language, Position } from '../../types';
 import { usePositionCharges } from './usePositionCharges';
+import { formatIstTime } from '../../utils/istTime';
 export const PositionItem: React.FC<{
   pos: Position;
   onSquareOff: (id: string) => void;
@@ -22,15 +23,24 @@ export const PositionItem: React.FC<{
   } = usePositionCharges(pos);
   const gross = pos.pnl || 0;
   const net = gross - estCharges;
-  const target50Px = Number((buyPx * 1.5).toFixed(2));
-  const is50PctHit = buyPx > 0 && curPx >= target50Px;
-  const progressTo50 =
-    buyPx > 0 ? Math.max(0, Math.min(100, ((curPx - buyPx) / (buyPx * 0.5)) * 100)) : 0;
-  const isHighProfit = net >= 1000 || is50PctHit;
+  const fallback50Px = Number((buyPx * 1.5).toFixed(2));
+  const liveTargetPx = Number(
+    pos.liveTrajectoryRadar?.dynamicTargetPrice || pos.target || fallback50Px,
+  );
+  const liveSlPx = Number(
+    pos.liveTrajectoryRadar?.dynamicStopLossPrice || pos.stopLoss || 0,
+  );
+  const targetGainDenom = Math.max(0.01, liveTargetPx - buyPx);
+  const isTargetHit = buyPx > 0 && curPx >= liveTargetPx;
+  const progressToTarget =
+    buyPx > 0 ? Math.max(0, Math.min(100, ((curPx - buyPx) / targetGainDenom) * 100)) : 0;
+  const targetPctLabel = buyPx > 0 ? (((liveTargetPx - buyPx) / buyPx) * 100).toFixed(0) : '50';
+  const paramAudit = pos.liveParameterAudit;
+  const isHighProfit = net >= 1000 || isTargetHit;
   return (
     <div
       className={`p-0 rounded-2xl border transition-all duration-500 backdrop-blur-md relative overflow-hidden group shadow-[0_8px_30px_rgb(0,0,0,0.4)] ${
-        is50PctHit
+        isTargetHit
           ? 'bg-amber-500/10 border-amber-500/40 shadow-[0_0_20px_rgba(245,158,11,0.15)]'
           : isHighProfit
             ? 'bg-emerald-500/10 border-emerald-500/40 shadow-[0_0_20px_rgba(16,185,129,0.15)]'
@@ -44,7 +54,7 @@ export const PositionItem: React.FC<{
       />
       {/* Glow accent bar at top */}
       <div
-        className={`h-1 w-full ${is50PctHit ? 'bg-amber-500' : isHighProfit ? 'bg-emerald-500' : gross < 0 ? 'bg-rose-500' : 'bg-slate-700'} shadow-[0_0_15px_rgba(0,0,0,0.5)]`}
+        className={`h-1 w-full ${isTargetHit ? 'bg-amber-500' : isHighProfit ? 'bg-emerald-500' : gross < 0 ? 'bg-rose-500' : 'bg-slate-700'} shadow-[0_0_15px_rgba(0,0,0,0.5)]`}
       />
       <div className="p-4 sm:p-5 flex flex-col gap-4">
         <div className="flex items-center justify-between gap-3 flex-wrap sm:flex-nowrap">
@@ -121,10 +131,15 @@ export const PositionItem: React.FC<{
           </div>
           <div className="flex flex-col gap-1">
             <span className="text-[9px] text-slate-500 font-black uppercase tracking-widest flex items-center gap-1.5">
-              <div className="w-1 h-1 rounded-full bg-amber-500" /> Target
+              <div className="w-1 h-1 rounded-full bg-amber-500" /> Auto Target / SL
             </span>
             <span className="text-amber-400/90 font-black font-mono text-sm">
-              ₹{target50Px.toFixed(2)}
+              ₹{liveTargetPx.toFixed(2)}
+              {liveSlPx > 0 && (
+                <span className="block text-[10px] text-cyan-300 font-bold">
+                  SL ₹{liveSlPx.toFixed(2)}
+                </span>
+              )}
             </span>
           </div>
           <div className="flex flex-col gap-1">
@@ -165,31 +180,55 @@ export const PositionItem: React.FC<{
           <div className="flex items-center justify-between text-[10px] font-bold">
             <span className="text-slate-400 flex items-center gap-1.5">
               <Target className="w-3 h-3 text-amber-500" />
-              {language === 'ml' ? 'ലാഭ ലക്ഷ്യം' : 'Profit Target'}:{' '}
-              <span className="text-slate-200">₹{target50Px} (+50%)</span>
+              {language === 'ml' ? 'ഓട്ടോ ടാർഗെറ്റ്' : 'Auto Target'}:{' '}
+              <span className="text-slate-200">
+                ₹{liveTargetPx.toFixed(2)} (+{targetPctLabel}%)
+              </span>
             </span>
-            <span className={is50PctHit ? 'text-amber-400' : 'text-cyan-400'}>
-              {progressTo50.toFixed(1)}%
+            <span className={isTargetHit ? 'text-amber-400' : 'text-cyan-400'}>
+              {progressToTarget.toFixed(1)}%
             </span>
           </div>
           <div className="h-1.5 w-full bg-slate-950 rounded-full overflow-hidden border border-slate-800/50">
             <div
               className={`h-full transition-all duration-700 ease-out shadow-[0_0_10px_rgba(34,211,238,0.2)] ${
-                is50PctHit
+                isTargetHit
                   ? 'bg-gradient-to-r from-emerald-500 to-amber-400'
                   : 'bg-gradient-to-r from-cyan-600 to-emerald-500'
               }`}
-              style={{ width: `${progressTo50}%` }}
+              style={{ width: `${progressToTarget}%` }}
             />
           </div>
         </div>
+        {paramAudit && (
+          <div className="px-3 py-2 rounded-xl bg-slate-950/70 border border-slate-800/70 flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono">
+            <span
+              className={`font-bold ${
+                paramAudit.regime === 'STRONG_RALLY'
+                  ? 'text-emerald-400'
+                  : paramAudit.regime === 'PARAMETER_REVERSAL'
+                    ? 'text-rose-400'
+                    : paramAudit.regime === 'WALL_CAUTION'
+                      ? 'text-amber-300'
+                      : 'text-cyan-300'
+              }`}
+            >
+              {language === 'ml' ? paramAudit.regimeMl : paramAudit.reasonEn}
+            </span>
+            <span className="text-slate-400">
+              Δ {paramAudit.metrics.delta.toFixed(2)} | IV {paramAudit.metrics.iv.toFixed(1)}% (
+              {paramAudit.metrics.ivChangePct >= 0 ? '+' : ''}
+              {paramAudit.metrics.ivChangePct}%) | B/A {paramAudit.metrics.bidAskRatio.toFixed(2)}x
+            </span>
+          </div>
+        )}
       </div>
       {/* Dynamic status labels at bottom */}
       <div className="px-5 py-2.5 bg-black/40 border-t border-slate-800/40 flex items-center justify-between text-[10px] font-bold flex-wrap gap-2">
         <div className="flex items-center gap-3">
           <span className="flex items-center gap-1.5 text-slate-500">
             <Clock className="w-3 h-3" />
-            {pos.openedAt}
+            {pos.openedAtMs ? formatIstTime(pos.openedAtMs) : pos.openedAt || '—'}
           </span>
           <span
             className={`flex items-center gap-1.5 ${net >= 0 ? 'text-emerald-500/80' : 'text-rose-500/80'}`}

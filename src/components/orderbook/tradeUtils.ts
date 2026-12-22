@@ -1,19 +1,19 @@
 import type { Language } from '../../types';
+import { formatIstTime, getIstClockParts, toEpochMs } from '../../utils/istTime';
 
 export const formatTradeDateTime = (dateVal?: string | number, lang: Language = 'ml') => {
   if (!dateVal) return { dateStr: '—', timeStr: '—', fullStr: '—', rawDate: '' };
   try {
-    let d: Date;
-    if (typeof dateVal === 'number') {
-      d = new Date(dateVal);
-    } else {
-      // If it is an ISO string or time string
-      if (/^\d{1,2}:\d{2}/.test(dateVal) && !dateVal.includes('-') && !dateVal.includes('T')) {
-        return { dateStr: '', timeStr: dateVal, fullStr: dateVal, rawDate: '' };
-      }
-      d = new Date(dateVal);
+    if (
+      typeof dateVal === 'string' &&
+      /^\d{1,2}:\d{2}/.test(dateVal) &&
+      !dateVal.includes('-') &&
+      !dateVal.includes('T')
+    ) {
+      return { dateStr: '', timeStr: dateVal, fullStr: dateVal, rawDate: '' };
     }
-    if (isNaN(d.getTime())) {
+    const ms = toEpochMs(dateVal);
+    if (ms === null) {
       return { dateStr: '', timeStr: String(dateVal), fullStr: String(dateVal), rawDate: '' };
     }
     const monthsEn = [
@@ -44,15 +44,14 @@ export const formatTradeDateTime = (dateVal?: string | number, lang: Language = 
       'നവം',
       'ഡിസം',
     ];
-    const month = lang === 'ml' ? monthsMl[d.getMonth()] : monthsEn[d.getMonth()];
-    const dateStr = `${d.getDate()} ${month} ${d.getFullYear()}`;
-    const timeStr = d.toLocaleTimeString('en-IN', {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: true,
-    });
-    const rawDate = d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    const parts = getIstClockParts(ms);
+    const month =
+      lang === 'ml'
+        ? monthsMl[(parts.month - 1) % 12]
+        : monthsEn[(parts.month - 1) % 12];
+    const dateStr = `${parts.day} ${month} ${parts.year}`;
+    const timeStr = formatIstTime(ms, { withSeconds: true });
+    const rawDate = parts.dateStr;
     return {
       dateStr,
       timeStr,
@@ -72,9 +71,9 @@ export const getTradeDuration = (
 ) => {
   if (!openedVal || !closeVal) return null;
   try {
-    const start = typeof openedVal === 'number' ? openedVal : new Date(openedVal).getTime();
-    const end = typeof closeVal === 'number' ? closeVal : new Date(closeVal).getTime();
-    if (isNaN(start) || isNaN(end) || end < start) return null;
+    const start = toEpochMs(openedVal) ?? 0;
+    const end = toEpochMs(closeVal) ?? 0;
+    if (start <= 0 || end <= 0 || end < start) return null;
     const diffSecs = Math.floor((end - start) / 1000);
     const diffMins = Math.floor(diffSecs / 60);
     const diffHours = Math.floor(diffMins / 60);

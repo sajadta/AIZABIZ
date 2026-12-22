@@ -4,12 +4,15 @@ import type { Request, Response } from "express";
 import { upstoxConfig, invalidTokens, customHoldingBuyPrices, globalLiveQuotes } from "../../state";
 import { savePostgresDb } from "../../services/persistence";
 import { computeEffectiveHoldingQuantity } from "../../lib/portfolioNormalize";
+import { requireTerminalAuth } from "../../lib/securityLock";
+import { getTodayIstDateString, getIstDateOffsetString } from "../../lib/history/timeUtils";
 
 export function registerHoldingsRoutes(app: express.Application) {
   // Real-time Upstox Holdings with +50% Profit Milestone Math & 8-Layer Pre-Cognitive Algorithm Forecast
   const holdingCandleCache: Record<string, { timestamp: number; candles: any[] }> = {};
+  const MAX_HOLDING_CANDLE_CACHE = 100;
 
-  app.get("/api/market/holdings", async (req: Request, res: Response) => {
+  app.get("/api/market/holdings", requireTerminalAuth, async (req: Request, res: Response) => {
     const headerToken = req.headers.authorization?.replace("Bearer ", "").trim() || "";
     const token =
       headerToken && !invalidTokens.has(headerToken)
@@ -62,11 +65,9 @@ export function registerHoldingsRoutes(app: express.Application) {
               if (rawAvg <= 0) isUpstoxZeroPrice = true;
             } else if (rawAvg > 0) {
               avgPrice = rawAvg;
-              customHoldingBuyPrices[cleanSym] = rawAvg;
-              if (isinKey) customHoldingBuyPrices[isinKey] = rawAvg;
             } else {
               isUpstoxZeroPrice = true;
-              avgPrice = closePx > 0 ? closePx : (ltp > 0 ? ltp : 1);
+              avgPrice = closePx > 0 ? closePx : ltp > 0 ? ltp : 0;
             }
 
             const investedValue = Number((avgPrice * totalQty).toFixed(2));
@@ -102,10 +103,8 @@ export function registerHoldingsRoutes(app: express.Application) {
               dailyCandles = cached.candles;
             } else {
               try {
-                const toDate = new Date().toISOString().split("T")[0];
-                const fromDate = new Date(Date.now() - 400 * 24 * 60 * 60 * 1000)
-                  .toISOString()
-                  .split("T")[0];
+                const toDate = getTodayIstDateString();
+                const fromDate = getIstDateOffsetString(-400);
                 const cRes = await fetch(
                   `https://api.upstox.com/v2/historical-candle/${encodeURIComponent(instKey)}/day/${toDate}/${fromDate}`,
                   {
@@ -119,6 +118,13 @@ export function registerHoldingsRoutes(app: express.Application) {
                 const cJson = await cRes.json();
                 if (cJson?.status === "success" && Array.isArray(cJson?.data?.candles)) {
                   dailyCandles = cJson.data.candles;
+                  const cacheKeys = Object.keys(holdingCandleCache);
+                  if (cacheKeys.length >= MAX_HOLDING_CANDLE_CACHE) {
+                    const oldestKey = cacheKeys.sort(
+                      (a, b) => holdingCandleCache[a].timestamp - holdingCandleCache[b].timestamp,
+                    )[0];
+                    if (oldestKey) delete holdingCandleCache[oldestKey];
+                  }
                   holdingCandleCache[instKey] = {
                     timestamp: Date.now(),
                     candles: dailyCandles,
@@ -270,7 +276,7 @@ export function registerHoldingsRoutes(app: express.Application) {
   });
 
   // Explicit Buy Price Locking for Discrepant or Restructured Holdings (e.g. SUMEETINDS)
-  app.post("/api/market/holdings/set-buy-price", async (req: Request, res: Response) => {
+  app.post("/api/market/holdings/set-buy-price", requireTerminalAuth, async (req: Request, res: Response) => {
     try {
       const { symbol, isin, buyPrice } = req.body;
       const numPrice = Number(buyPrice);

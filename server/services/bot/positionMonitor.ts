@@ -53,10 +53,9 @@ export async function monitorActivePositions(ctx: {
       continue;
     }
 
-    if (
-      (pos.type === 'BUY' && (pos.symbol.includes('CE') || pos.symbol.includes('PE'))) ||
-      pos.isOption
-    ) {
+    const isOptionSym = /(?:\b|\d)(CE|PE)(?:\b|$)/i.test(String(pos.symbol || ''));
+    const isBuySide = (pos.type || pos.transactionType || 'BUY').toUpperCase() !== 'SELL';
+    if ((isBuySide && isOptionSym) || pos.isOption) {
       await monitorOptionPosition(pos, {
         token,
         isEodSquareOff,
@@ -64,6 +63,7 @@ export async function monitorActivePositions(ctx: {
         quoteObj,
         latestUnderlyingSig,
         activePositions,
+        liveQuotesMap,
       });
       continue;
     }

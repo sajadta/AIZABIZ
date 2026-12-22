@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { BotConfig, BotLog, TradingSignal } from './types';
+import type { BotConfig, BotLog, Language, TradingSignal } from './types';
 import { getStandardIndexLotSize } from './utils/quotes';
 import { useBackendBotSync } from './hooks/useBackendBotSync';
 import { useTradingActions } from './hooks/useTradingActions';
@@ -24,16 +24,33 @@ import { AppShell } from './components/app/AppShell';
 import { AppChrome } from './components/app/AppChrome';
 import { AppWorkspace } from './components/app/AppWorkspace';
 import { AppOverlays } from './components/app/AppOverlays';
+import { MasterPinLockModal } from './components/MasterPinLockModal';
 import { triggerAlertEvent } from './utils/soundAlerts';
+import {
+  apiFetch,
+  clearTerminalSessionToken,
+  onTerminalAuthLocked,
+  restoreTerminalSessionToken,
+} from './utils/terminalAuth';
 
 import { DEFAULT_BOT_CONFIG } from './data/defaultBotConfig';
 
-export const App: React.FC = () => {
+interface UnlockedTradingTerminalProps {
+  language: Language;
+  setLanguage: React.Dispatch<React.SetStateAction<Language>>;
+  isTerminalLocked: boolean;
+  setIsTerminalLocked: React.Dispatch<React.SetStateAction<boolean>>;
+}
+
+const UnlockedTradingTerminal: React.FC<UnlockedTradingTerminalProps> = ({
+  language,
+  setLanguage,
+  isTerminalLocked,
+  setIsTerminalLocked,
+}) => {
   const {
     activeTab,
     setActiveTab,
-    language,
-    setLanguage,
     mode,
     setMode,
     soundEnabled,
@@ -74,8 +91,6 @@ export const App: React.FC = () => {
     setIsResetConfirmOpen,
     isEquityExitConfirmOpen,
     setIsEquityExitConfirmOpen,
-    isTerminalLocked,
-    setIsTerminalLocked,
   } = useAppUiState();
 
   const marketSession = useMarketSessionClock({ soundEnabled, setLightingBanner });
@@ -119,7 +134,16 @@ export const App: React.FC = () => {
   const lastLivePositionsAtRef = useRef<number>(0);
 
   // Load configuration from API on mount & auto-restore saved Upstox daily token
-  useAppBootstrap({ setMode, setBotConfig, setApiConfig, setTradeHistory });
+  useAppBootstrap({ isTerminalLocked, setMode, setBotConfig, setApiConfig, setTradeHistory });
+
+  const handleLockTerminal = () => {
+    apiFetch('/api/auth/lock', { method: 'POST' }).catch(() => {
+      /* ignore */
+    });
+    clearTerminalSessionToken();
+    setApiConfig((prev) => ({ ...prev, accessToken: '' }));
+    setIsTerminalLocked(true);
+  };
 
   // Live quotes, candles and chart-tick synchronization (see useAppMarketFeeds)
   const { currentQuote } = useAppMarketFeeds({
@@ -194,6 +218,7 @@ export const App: React.FC = () => {
   } = useTradingActions({
     positions,
     mode,
+    accessToken: apiConfig.accessToken,
     language,
     soundEnabled,
     setPositions,
@@ -240,11 +265,19 @@ export const App: React.FC = () => {
     todayProfit,
     totalCumulativeProfit,
     paperAccountBalance,
-  } = useAccountMetrics({ positions, tradeHistory, orders, mode });
+  } = useAccountMetrics({
+    positions,
+    tradeHistory,
+    orders,
+    mode,
+    initialCapital: botConfig.paperInitialCapital ?? 10000,
+    paperBalanceResetAt: botConfig.paperBalanceResetAt ?? 0,
+  });
 
   // Execute signal directly with live Upstox lot size and account capital affordability check
   const { handleExecuteSignal } = useSignalExecution({
     mode,
+    accessToken: apiConfig.accessToken,
     availableMargin: apiConfig.availableMargin,
     maxCapitalPerTrade: botConfig.maxCapitalPerTrade,
     paperAccountBalance,
@@ -265,6 +298,7 @@ export const App: React.FC = () => {
 
   // 2. Real-Time Backend Algo Bot Sync Loop (see useBackendBotSync)
   useBackendBotSync({
+    isTerminalLocked,
     accessToken: apiConfig.accessToken,
     selectedSymbol,
     lastLivePositionsAtRef,
@@ -310,6 +344,7 @@ export const App: React.FC = () => {
         onOpenAndroidModal={() => setIsAndroidModalOpen(true)}
         onOpenAlerts={() => setIsAlertsModalOpen(true)}
         onToggleBot={handleToggleBot}
+        onLockTerminal={handleLockTerminal}
         onOpenApiModal={() => setIsApiModalOpen(true)}
         topSections={{
           apiConfig,
@@ -410,6 +445,7 @@ export const App: React.FC = () => {
           orderModalData,
           apiConfig,
           botConfig,
+          setBotConfig,
           mode,
           handlePlaceOrder,
           language,
@@ -442,6 +478,111 @@ export const App: React.FC = () => {
         }}
       />
     </AppShell>
+  );
+};
+
+type TerminalAuthState = 'CHECKING' | 'LOCKED' | 'UNLOCKED';
+
+export const App: React.FC = () => {
+  const [language, setLanguage] = useState<Language>('ml');
+  const [authState, setAuthState] = useState<TerminalAuthState>(() => {
+    const saved = restoreTerminalSessionToken();
+    return saved ? 'CHECKING' : 'LOCKED';
+  });
+
+  useEffect(() => {
+    const unsubscribe = onTerminalAuthLocked(() => {
+      setAuthState('LOCKED');
+    });
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    if (authState !== 'CHECKING') return;
+    let active = true;
+
+    const verifySavedSession = async () => {
+      const token = restoreTerminalSessionToken();
+      if (!token) {
+        if (active) setAuthState('LOCKED');
+        return;
+      }
+
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          const res = await apiFetch('/api/auth/status');
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+          }
+          const data = await res.json();
+          if (!active) return;
+          if (data && data.locked === false) {
+            setAuthState('UNLOCKED');
+          } else {
+            clearTerminalSessionToken();
+            setAuthState('LOCKED');
+          }
+          return;
+        } catch {
+          if (attempt === 0) {
+            await new Promise((resolve) => setTimeout(resolve, 600));
+          }
+        }
+      }
+
+      if (active) {
+        clearTerminalSessionToken();
+        setAuthState('LOCKED');
+      }
+    };
+
+    void verifySavedSession();
+    return () => {
+      active = false;
+    };
+  }, [authState]);
+
+  if (authState === 'CHECKING') {
+    return (
+      <AppShell>
+        <div className="min-h-screen flex items-center justify-center p-6">
+          <div className="bg-[#0a0e1a] border border-slate-800 rounded-2xl px-6 py-5 text-center space-y-2 shadow-2xl">
+            <div className="w-8 h-8 mx-auto rounded-full border-2 border-emerald-400 border-t-transparent animate-spin" />
+            <p className="text-sm font-bold text-slate-200">
+              {language === 'ml'
+                ? 'സുരക്ഷാ പരിശോധന നടക്കുന്നു...'
+                : 'Verifying device session...'}
+            </p>
+          </div>
+        </div>
+      </AppShell>
+    );
+  }
+
+  if (authState === 'LOCKED') {
+    return (
+      <AppShell>
+        <MasterPinLockModal
+          isLocked
+          onUnlock={() => setAuthState('UNLOCKED')}
+          language={language}
+          onToggleLanguage={() => setLanguage((prev) => (prev === 'ml' ? 'en' : 'ml'))}
+        />
+      </AppShell>
+    );
+  }
+
+  return (
+    <UnlockedTradingTerminal
+      language={language}
+      setLanguage={setLanguage}
+      isTerminalLocked={false}
+      setIsTerminalLocked={(nextLocked) => {
+        const resolved =
+          typeof nextLocked === 'function' ? nextLocked(false) : Boolean(nextLocked);
+        setAuthState(resolved ? 'LOCKED' : 'UNLOCKED');
+      }}
+    />
   );
 };
 

@@ -7,6 +7,7 @@ import { OnboardingSetupModal } from '../OnboardingSetupModal';
 import { MasterPinLockModal } from '../MasterPinLockModal';
 import type { BotConfig, ExecutionMode, Language, PriceAlert, UpstoxApiConfig } from '../../types';
 import type { OrderModalData, PlaceOrderInput } from './types';
+import { apiFetch } from '../../utils/terminalAuth';
 
 interface AppModalsProps {
   isOrderModalOpen: boolean;
@@ -14,6 +15,7 @@ interface AppModalsProps {
   orderModalData: OrderModalData;
   apiConfig: UpstoxApiConfig;
   botConfig: BotConfig;
+  setBotConfig?: React.Dispatch<React.SetStateAction<BotConfig>>;
   mode: ExecutionMode;
   handlePlaceOrder: (orderData: PlaceOrderInput) => Promise<void>;
   language: Language;
@@ -47,6 +49,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
   orderModalData,
   apiConfig,
   botConfig,
+  setBotConfig,
   mode,
   handlePlaceOrder,
   language,
@@ -82,6 +85,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
       defaultProductType={orderModalData.productType}
       availableMargin={mode === 'PAPER_TRADING' ? paperAccountBalance : apiConfig.availableMargin}
       maxCapitalPerTrade={botConfig.maxCapitalPerTrade}
+      accessToken={apiConfig.accessToken}
       mode={mode}
       onPlaceOrder={handlePlaceOrder}
       language={language}
@@ -104,7 +108,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
           }, 300);
         }
         try {
-          await fetch('/api/market/save-config', {
+          await apiFetch('/api/market/save-config', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(cfg),
@@ -137,8 +141,39 @@ export const AppModals: React.FC<AppModalsProps> = ({
       defaultBotConfig={botConfig}
       defaultApiConfig={apiConfig}
       language={language}
-      onSave={(cfg) => {
-        setApiConfig((prev) => ({ ...prev, ...cfg }));
+      onSave={async (cfg) => {
+        const nextApiPatch = {
+          ...cfg.apiConfig,
+          apiSecret:
+            cfg.apiConfig.apiSecret === '••••••••' ? '' : cfg.apiConfig.apiSecret,
+        };
+        setApiConfig((prev) => ({
+          ...prev,
+          apiKey: nextApiPatch.apiKey || prev.apiKey,
+          redirectUri: nextApiPatch.redirectUri || prev.redirectUri,
+        }));
+        const nextBotPatch: Partial<BotConfig> = {
+          telegramChatId: cfg.botConfig.telegramChatId,
+          ...(cfg.botConfig.telegramBotToken &&
+          cfg.botConfig.telegramBotToken !== '••••••••'
+            ? { telegramBotToken: cfg.botConfig.telegramBotToken }
+            : {}),
+        };
+        if (setBotConfig) {
+          setBotConfig((prev) => ({ ...prev, ...nextBotPatch }));
+        }
+        await Promise.allSettled([
+          apiFetch('/api/market/save-config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(cfg.apiConfig),
+          }),
+          apiFetch('/api/bot/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...botConfig, ...nextBotPatch }),
+          }),
+        ]);
         setIsOnboardingOpen(false);
       }}
     />

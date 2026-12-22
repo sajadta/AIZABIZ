@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { apiFetch } from '../utils/terminalAuth';
 
 const WAKEUP_INTERVAL_MS = 4 * 60 * 1000;
 
@@ -7,7 +8,8 @@ export const useServerWakeup = () => {
   useEffect(() => {
     const ctrl = new AbortController();
     const triggerWakeup = () => {
-      fetch(`/api/wakeup?t=${Date.now()}`, { cache: 'no-store', signal: ctrl.signal }).catch(() => {
+      apiFetch(`/api/wakeup?t=${Date.now()}`, { cache: 'no-store', signal: ctrl.signal }).catch(
+        () => {
         /* ignore */
       });
     };

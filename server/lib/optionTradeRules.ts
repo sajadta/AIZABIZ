@@ -18,3 +18,11 @@ export type {
   PaperOrderValidationResult,
 } from './optionTradeRules/paperOrder';
 export { validatePaperOrderInput } from './optionTradeRules/paperOrder';
+export type {
+  StrategyExecutionContext,
+  StrategyExecutionDecision,
+} from './optionTradeRules/strategyMode';
+export {
+  estimateShortOptionMarginPerLot,
+  resolveEffectiveOptionExecution,
+} from './optionTradeRules/strategyMode';

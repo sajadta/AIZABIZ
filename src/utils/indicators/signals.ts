@@ -3,7 +3,8 @@ import type { RealOptionMetrics } from './optionTypes';
 import { calculateATR } from './calculations';
 import { selectSessionCandles, computeSessionVwap } from './session';
 import { buildIndicatorReadings } from './signals/readings';
-import { buildTargetForecast } from './signals/targetForecast';
+import { buildTargetForecast, computeBoundedRunwayPoints } from './signals/targetForecast';
+export { computeBoundedRunwayPoints };
 import { runConfluenceEngine } from './signals/confluenceEngine';
 import { buildOptionPremiumPlan } from './signals/optionPremiumPlan';
 import { decideSignalDirection } from './signals/signalDecision';
@@ -80,6 +81,7 @@ export function analyzeTradingSignals(
     vwapPrice,
     currentLtp,
     optionMetrics,
+    strategy,
   });
   const { bullishPoints, bearishPoints } = confluence;
   const {
@@ -128,6 +130,10 @@ export function analyzeTradingSignals(
     isCorporateMtfBearBlocked,
     isStrongTechUptrend,
     isStrongTechDowntrend,
+    strategy,
+    supertrendSignal: readings.supertrend.signal as 'BUY' | 'SELL',
+    emaCrossSignal: readings.emaCross.signal,
+    rsiValue: rsi,
   });
   const { signalType, confidence, stopLoss, target1, target2, target3 } = decision;
   let { rationale, rationaleMalayalam } = decision;
@@ -149,6 +155,8 @@ export function analyzeTradingSignals(
     currentLtp,
     strikeStep,
     indexPrefix,
+    isCorporateMtfBullBlocked,
+    isCorporateMtfBearBlocked,
   });
 
   const premiumPlan = buildOptionPremiumPlan({
@@ -167,6 +175,7 @@ export function analyzeTradingSignals(
     target3,
     rationale,
     rationaleMalayalam,
+    signalType,
   });
   const { optEntry, optSL, optT1, optT2, optT3 } = premiumPlan;
   rationale = premiumPlan.rationale;
@@ -242,6 +251,8 @@ export function analyzeTradingSignals(
       chartStructurePatternMl: chartStructureMl,
       nearestSupport,
       nearestResistance,
+      underlyingSpotLtp: currentLtp,
+      atr14,
       clearRunwayPoints,
       corporateHeavyweightScore: corpScore,
       corporateHeavyweightSummary: corpSummary,
@@ -260,9 +271,10 @@ export function analyzeTradingSignals(
       optionExecutionSide:
         signalType === 'BUY' || signalType === 'SELL'
           ? 'OPTION_BUYING'
-          : marketRegimeMode === 'LOW_VIX_RANGE_GUARD'
-            ? 'MULTI_LEG_STRANGLE'
-            : 'OPTION_SELLING',
+          : marketRegimeMode === 'LOW_VIX_RANGE_GUARD' &&
+              Number(optionMetrics?.availableCapital || 0) >= 110000
+            ? 'OPTION_SELLING'
+            : 'OPTION_BUYING',
       multiLegDetails: buildMultiLegDetails({
         adxValue,
         chosenStrike,
@@ -285,6 +297,7 @@ export function analyzeTradingSignals(
       currentLtp,
     }),
     timestamp: new Date().toLocaleTimeString('en-IN', {
+      timeZone: 'Asia/Kolkata',
       hour: '2-digit',
       minute: '2-digit',
       second: '2-digit',

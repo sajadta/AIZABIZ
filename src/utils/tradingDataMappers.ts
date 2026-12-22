@@ -1,5 +1,6 @@
 import type { Holding, Order, Position } from '../types';
 import type { RawHoldingRow, RawModeRow, RawOrderRow, RawPositionRow } from '../types/raw';
+import { formatIstTime, toEpochMs } from './istTime';
 
 const num = (v: unknown, fallback = 0): number => {
   const n = Number(v);
@@ -40,13 +41,22 @@ export const mapHoldingRow = (h: RawHoldingRow): Holding => {
 export const mapPaperPosition = (p: RawPositionRow): Position => {
   const buyPrice = num(p.buyPrice);
   const currentLTP = num(p.currentLTP);
+  const isShort = str(p.type) === 'SELL';
   return {
     ...(p as unknown as Position),
     mode: 'PAPER_TRADING',
     productType: (p.productType as Position['productType']) || 'INTRADAY',
     pnl: Number(num(p.pnl).toFixed(2)),
-    pnlPercent: buyPrice > 0 ? Number((((currentLTP - buyPrice) / buyPrice) * 100).toFixed(2)) : 0,
-    openedAt: str(p.openedAt) || new Date().toLocaleTimeString(),
+    pnlPercent:
+      buyPrice > 0
+        ? Number(
+            (isShort
+              ? ((buyPrice - currentLTP) / buyPrice) * 100
+              : ((currentLTP - buyPrice) / buyPrice) * 100
+            ).toFixed(2),
+          )
+        : 0,
+    openedAt: str(p.openedAt) || formatIstTime(),
   };
 };
 
@@ -69,17 +79,20 @@ export const mapPaperOrder = (o: RawOrderRow): Order => ({
   brokerageCharges: o.brokerageCharges,
   netRealizedPnL: o.netRealizedPnL,
   status: (o.status || 'COMPLETE') as Order['status'],
-  timestamp: str(o.timestamp) || new Date(str(o.time) || Date.now()).toLocaleTimeString(),
+  timestamp: str(o.timestamp) || formatIstTime(o.time ? str(o.time) : Date.now()),
   mode: 'PAPER_TRADING',
 });
 
 const tradeCloseMs = (t: RawModeRow): number =>
-  new Date(str(t.closeTime) || str(t.openedAt) || 0).getTime();
+  toEpochMs(t.closeTime) ?? toEpochMs(t.openedAtMs) ?? toEpochMs(t.openedAt) ?? 0;
 
-/** Maps paper trade history rows and sorts them newest-first. */
+/** Maps paper trade history rows and sorts them newest-first without overwriting explicit mode. */
 export const mapPaperHistory = (rows: RawPositionRow[]): Position[] =>
   rows
-    .map((t) => ({ ...(t as unknown as Position), mode: 'PAPER_TRADING' as const }))
+    .map((t) => ({
+      ...(t as unknown as Position),
+      mode: ((t.mode as Position['mode']) || 'PAPER_TRADING') as Position['mode'],
+    }))
     .sort((a, b) => tradeCloseMs(b as RawModeRow) - tradeCloseMs(a as RawModeRow));
 
 /** Drops empty live positions and non-option delivery sells from the Upstox book. */
@@ -115,7 +128,7 @@ export const mergeLiveRows = <T extends { mode?: string }>(
     : merged;
 };
 
-/** True when the incoming list is identical in size and boundary ids to the current one. */
+/** True when the incoming list matches in length, ids, optional extraKey, and core financial fields. */
 export const isSameList = <T extends { id?: string }>(
   prev: T[],
   next: T[],
@@ -123,7 +136,51 @@ export const isSameList = <T extends { id?: string }>(
 ): boolean => {
   if (prev.length !== next.length) return false;
   if (prev.length === 0) return false;
-  if (prev[0]?.id !== next[0]?.id) return false;
-  if (extraKey) return prev[0]?.[extraKey] === next[0]?.[extraKey];
-  return prev[prev.length - 1]?.id === next[next.length - 1]?.id;
+  const fields: string[] = [
+    'status',
+    'sellPrice',
+    'realizedPnL',
+    'netRealizedPnL',
+    'brokerageCharges',
+    'closeTime',
+    'currentLTP',
+    'pnl',
+    'exitReason',
+  ];
+  for (let i = 0; i < prev.length; i += 1) {
+    const a = prev[i] as Record<string, unknown> | undefined;
+    const b = next[i] as Record<string, unknown> | undefined;
+    if (a?.id !== b?.id) return false;
+    if (extraKey && a?.[extraKey as string] !== b?.[extraKey as string]) return false;
+    for (const f of fields) {
+      if (a?.[f] !== b?.[f]) return false;
+    }
+  }
+  return true;
+};
+
+/** Permanently merges existing + incoming trade history without wiping prior saved rows. */
+export const mergeUniqueTradeHistory = (
+  prev: Position[],
+  incoming: Position[],
+  maxCount = 5000,
+): Position[] => {
+  const byKey = new Map<string, Position>();
+  const addRow = (row: Position) => {
+    if (!row || typeof row !== 'object') return;
+    const key = row.id
+      ? `id:${row.id}`
+      : `comp:${row.symbol}|${Number(row.buyPrice || 0).toFixed(2)}|${row.closeTime || row.openedAt || ''}`;
+    const existing = byKey.get(key);
+    byKey.set(key, existing ? { ...existing, ...row } : row);
+  };
+  for (const row of prev || []) addRow(row);
+  for (const row of incoming || []) addRow(row);
+
+  return Array.from(byKey.values())
+    .sort(
+      (a, b) =>
+        tradeCloseMs(b as unknown as RawModeRow) - tradeCloseMs(a as unknown as RawModeRow),
+    )
+    .slice(0, maxCount);
 };

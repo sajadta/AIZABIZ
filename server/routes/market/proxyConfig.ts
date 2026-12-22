@@ -5,9 +5,10 @@ import { upstoxConfig } from '../../state';
 import { savePostgresDb } from '../../services/persistence';
 import { testProxyConnectivity, markProxyUnhealthy } from '../../services/upstoxTransport';
 import { getLiveOutboundIp } from '../../services/tokenSync';
+import { requireTerminalAuth } from '../../lib/securityLock';
 
 export function registerProxyConfigRoutes(app: express.Application) {
-  app.post('/api/market/proxy-config', async (req: Request, res: Response) => {
+  app.post('/api/market/proxy-config', requireTerminalAuth, async (req: Request, res: Response) => {
     const { proxyUrl } = req.body;
     const targetProxy = typeof proxyUrl === 'string' ? proxyUrl.trim() : '';
     if (!targetProxy) {
@@ -46,7 +47,7 @@ export function registerProxyConfigRoutes(app: express.Application) {
     const isSocks = targetProxy.toLowerCase().startsWith('socks');
     const suggestedFix = testRes.tcpOpen
       ? isSocks
-        ? 'Verify SOCKS5 proxy credentials (username/password) and IPv4 outbound access on 34.180.11.27:1080.'
+        ? 'Verify SOCKS5 proxy credentials (username/password) and IPv4 outbound access on port 1080.'
         : 'Run in GCP SSH: sudo systemctl restart tinyproxy'
       : isSocks
         ? 'Ensure GCP Firewall allows TCP port 1080 (allow-socks5-1080) and dante/socks5 service is running.'

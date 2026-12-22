@@ -3,6 +3,7 @@
 import { intradayCandleCache } from '../../../state';
 import { resilientFetchJson } from '../../../lib/http';
 import { YAHOO_NSE_MAP } from '../../../data/yahooMap';
+import { getTodayIstDateString, getIstDateOffsetString } from '../../../lib/history/timeUtils';
 
 interface CandleSource {
   key: string;
@@ -33,8 +34,7 @@ const yahooCandles = (json: any): any[] => {
 };
 
 export async function loadIntradayCandles(idx: CandleSource, token: string | null): Promise<any> {
-  const today = new Date();
-  const toDate = today.toISOString().split('T')[0];
+  const toDate = getTodayIstDateString();
   const intradayUrl = `https://api.upstox.com/v2/historical-candle/intraday/${encodeURIComponent(idx.key)}/1minute`;
   const cachedIntraday = intradayCandleCache[idx.key];
   let cData: any = null;
@@ -72,9 +72,7 @@ export async function loadIntradayCandles(idx: CandleSource, token: string | nul
   // Early in the session (or after hours) intraday returns too few candles for EMA21/EMA50,
   // SuperTrend, RSI and MACD warmup, so prepend the previous session's 1-minute candles.
   if (!cData?.data?.candles || cData.data.candles.length < 45) {
-    const fromDate = new Date(today.getTime() - 5 * 24 * 60 * 60 * 1000)
-      .toISOString()
-      .split('T')[0];
+    const fromDate = getIstDateOffsetString(-5);
     const histUrl = `https://api.upstox.com/v2/historical-candle/${encodeURIComponent(idx.key)}/1minute/${toDate}/${fromDate}`;
 
     if (token) {

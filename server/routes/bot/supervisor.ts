@@ -35,76 +35,46 @@ export function runAutonomousSelfHealingEngine() {
   const nowStr = new Date().toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata" });
   let healedAny = false;
 
-  // 1. Autonomous Stop-Loss Cap Healing: For Options, optimal SL is 12.0% with ₹400 Rupee Safety Cap
-  const currentSl = Number(botConfig.stopLossPercent || 12.0);
-  if (currentSl < 10.0 || currentSl > 20.0) {
-    botConfig.stopLossPercent = 12.0;
+  // Heal ONLY invalid/corrupt bounds instead of silently overriding explicit user settings
+  const currentSl = Number(botConfig.stopLossPercent);
+  if (!Number.isFinite(currentSl) || currentSl <= 0 || currentSl > 50) {
+    botConfig.stopLossPercent = 16.0;
     healedAny = true;
     supervisorState.autoHealHistory.unshift({
       id: "HEAL_SL_" + Date.now(),
       time: nowStr,
-      problemMl: `Stop Loss ${currentSl}% ആയിരുന്നത് ഓപ്ഷൻ ട്രേഡിംഗിന് അനുയോജ്യമല്ല എന്ന് കണ്ടെത്തി.`,
-      autoActionMl: "ഓപ്ഷൻ പ്രീമിയത്തിന് ആവശ്യമായ ബ്രീത്തിംഗ് സ്പേസ് നൽകാൻ Stop Loss 12.0% (Max ₹400 Cap) ആയി ക്രമീകരിച്ചു.",
-      beforeValue: `${currentSl}%`,
-      afterValue: "12.0% (Auto-Fixed)",
+      problemMl: `Stop Loss (${botConfig.stopLossPercent}%) അസാധുവായതിനാൽ പുനഃക്രമീകരിച്ചു.`,
+      autoActionMl: "ഓപ്ഷൻ ട്രേഡിംഗിനായി Stop Loss 16.0% ആയി സുരക്ഷിതമാക്കി.",
+      beforeValue: String(botConfig.stopLossPercent ?? "unset"),
+      afterValue: "16.0% (Bounds Restored)",
     });
   }
 
-  // 2. Autonomous Peak Stop-Loss Ratchet / Trailing SL Healing
-  if (!botConfig.trailingStopLoss) {
-    botConfig.trailingStopLoss = true;
-    healedAny = true;
-    supervisorState.autoHealHistory.unshift({
-      id: "HEAL_TSL_" + Date.now(),
-      time: nowStr,
-      problemMl: "ഓട്ടോമാറ്റിക് മൂവിങ് Stop-Loss & Peak Lock ഓഫായിരുന്നു.",
-      autoActionMl: "മാക്സിമം പ്രോഫിറ്റിൽ Stop-Loss ലോക്ക് ചെയ്യാൻ AI എഞ്ചിൻ തനിയെ Trailing SL ഓൺ ആക്കി.",
-      beforeValue: "OFF",
-      afterValue: "ON (Auto-Fixed)",
-    });
-  }
-
-  // 3. Autonomous Minimum Confidence Threshold Healing (>=78% high conviction)
-  const currentConf = Number(botConfig.minConfidence || 78);
-  if (currentConf < 78 || currentConf > 95) {
-    botConfig.minConfidence = 78;
+  const currentConf = Number(botConfig.minConfidence);
+  if (!Number.isFinite(currentConf) || currentConf < 0 || currentConf > 95) {
+    botConfig.minConfidence = Math.max(0, Math.min(95, Number.isFinite(currentConf) ? currentConf : 0));
     healedAny = true;
     supervisorState.autoHealHistory.unshift({
       id: "HEAL_CONF_" + Date.now(),
       time: nowStr,
-      problemMl: `Min Confidence ${currentConf}% ആയിരുന്നത് ക്രമീകരിച്ചു.`,
-      autoActionMl: "ഉയർന്ന നിലവാരമുള്ള സെറ്റപ്പുകൾ മാത്രം എടുക്കാൻ AI എഞ്ചിൻ തനിയെ Min Confidence 78% ആക്കി.",
-      beforeValue: `${currentConf}%`,
-      afterValue: "78% (High-Conviction Mode)",
+      problemMl: `Min Confidence പരിധിക്ക് പുറത്തായിരുന്നതിനാൽ ക്രമീകരിച്ചു.`,
+      autoActionMl: `Min Confidence ${botConfig.minConfidence}% ആയി പരിമിതപ്പെടുത്തി.`,
+      beforeValue: String(currentConf),
+      afterValue: `${botConfig.minConfidence}%`,
     });
   }
 
-  // 4. Autonomous Minimum Net Option Profit Guard Healing (₹450+ minimum net profit priority after brokerage)
-  const currentMinProfit = Number(botConfig.minOptionProfitAmount || 450);
-  if (currentMinProfit < 300 || currentMinProfit > 600) {
-    botConfig.minOptionProfitAmount = 450;
+  const currentMinProfit = Number(botConfig.minOptionProfitAmount);
+  if (!Number.isFinite(currentMinProfit) || currentMinProfit < 250) {
+    botConfig.minOptionProfitAmount = 350;
     healedAny = true;
     supervisorState.autoHealHistory.unshift({
       id: "HEAL_MINP_" + Date.now(),
       time: nowStr,
-      problemMl: `Min Option Profit ₹${currentMinProfit} ആയിരുന്നത് ക്രമീകരിച്ചു.`,
-      autoActionMl: "ബ്രോക്കറേജും നികുതിയും കഴിഞ്ഞ് മികച്ച അറ്റ ലാഭം (₹450–₹1,500+ Net Profit) ഉറപ്പാക്കാൻ AI തനിയെ ₹450 ആയി സെറ്റ് ചെയ്തു.",
-      beforeValue: `₹${currentMinProfit}`,
-      afterValue: "₹450 (Auto-Fixed)",
-    });
-  }
-
-  // 5. Autonomous Multi-Timeframe Confluence Healing
-  if (!botConfig.multiTimeframeEnabled) {
-    botConfig.multiTimeframeEnabled = true;
-    healedAny = true;
-    supervisorState.autoHealHistory.unshift({
-      id: "HEAL_MTF_" + Date.now(),
-      time: nowStr,
-      problemMl: "മൾട്ടി-ടൈംഫ്രെയിം കൺഫർമേഷൻ (5m + 15m) ഓഫായിരുന്നു.",
-      autoActionMl: "വ്യാജ ബ്രേക്ക്ഔട്ടുകൾ തടയാൻ AI എഞ്ചിൻ തനിയെ MTF കൺഫർമേഷൻ ഓൺ ആക്കി.",
-      beforeValue: "OFF",
-      afterValue: "ON (Auto-Fixed)",
+      problemMl: `Min Option Profit (₹${currentMinProfit || 0}) ബ്രോക്കറേജ് ചെലവിനേക്കാൾ കുറവായിരുന്നു.`,
+      autoActionMl: "ബ്രോക്കറേജും നികുതിയും കഴിഞ്ഞ് കുറഞ്ഞത് ₹350 അറ്റ ലാഭം ലഭിക്കാൻ ക്രമീകരിച്ചു.",
+      beforeValue: `₹${currentMinProfit || 0}`,
+      afterValue: "₹350",
     });
   }
 
@@ -114,9 +84,9 @@ export function runAutonomousSelfHealingEngine() {
     savePostgresDb().catch(() => { /* ignore */ });
     botLogs.unshift({
       id: Date.now().toString(),
-      time: new Date().toLocaleTimeString(),
-      message: `[AI AUTONOMOUS SELF-HEAL] Automatically verified & corrected risk parameters: SL=${botConfig.stopLossPercent}%, Peak-Lock=ON, MinConfidence=${botConfig.minConfidence}%, MinNetProfit=₹${botConfig.minOptionProfitAmount}.`,
-      type: "SUCCESS",
+      time: new Date().toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata" }),
+      message: `[AI SUPERVISOR GUARD] Repaired out-of-bounds risk parameter: SL=${botConfig.stopLossPercent}%, MinConfidence=${botConfig.minConfidence}%, MinNetProfit=₹${botConfig.minOptionProfitAmount}.`,
+      type: "INFO",
     });
     if (botLogs.length > 200) botLogs.length = 200;
   }

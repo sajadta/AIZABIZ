@@ -113,24 +113,31 @@ export const UpstoxStaticIpCard: React.FC<UpstoxStaticIpCardProps> = ({
                   </span>
                 )}
               </div>
-              <span className="text-xs font-mono font-black text-emerald-400">34.180.11.27</span>
+              <span className="text-xs font-mono font-black text-emerald-400">
+                {config.serverOutboundIp ||
+                  (isFixedProxyActive ? config.actualDetectedIp : '') ||
+                  (language === 'ml' ? 'പ്രോക്സി ഇല്ല' : 'Not Configured')}
+              </span>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                navigator.clipboard?.writeText('34.180.11.27');
-                setStatusMsg({
-                  type: 'success',
-                  text:
-                    language === 'ml'
-                      ? `📋 SOCKS5 IP (34.180.11.27) കോപ്പി ചെയ്തു!`
-                      : `📋 Copied SOCKS5 IP (34.180.11.27)!`,
-                });
-              }}
-              className="px-2 py-1 rounded bg-emerald-600/30 hover:bg-emerald-600/50 text-emerald-200 border border-emerald-500/50 text-[10px] font-bold transition active:scale-95"
-            >
-              {language === 'ml' ? 'കോപ്പി' : 'Copy'}
-            </button>
+            {(config.serverOutboundIp || (isFixedProxyActive && config.actualDetectedIp)) && (
+              <button
+                type="button"
+                onClick={() => {
+                  const staticIp = config.serverOutboundIp || config.actualDetectedIp || '';
+                  navigator.clipboard?.writeText(staticIp);
+                  setStatusMsg({
+                    type: 'success',
+                    text:
+                      language === 'ml'
+                        ? `📋 SOCKS5 IP (${staticIp}) കോപ്പി ചെയ്തു!`
+                        : `📋 Copied SOCKS5 IP (${staticIp})!`,
+                  });
+                }}
+                className="px-2 py-1 rounded bg-emerald-600/30 hover:bg-emerald-600/50 text-emerald-200 border border-emerald-500/50 text-[10px] font-bold transition active:scale-95"
+              >
+                {language === 'ml' ? 'കോപ്പി' : 'Copy'}
+              </button>
+            )}
           </div>
 
           <div
@@ -197,14 +204,14 @@ export const UpstoxStaticIpCard: React.FC<UpstoxStaticIpCardProps> = ({
                 )}
               </span>
               <span className="text-[9px] font-mono text-emerald-300 px-2 py-0.5 rounded bg-emerald-900/40 border border-emerald-500/30">
-                IP: {isFixedProxyActive ? '34.180.11.27' : liveContainerIp}
+                IP: {isFixedProxyActive ? config.serverOutboundIp || liveContainerIp : liveContainerIp}
               </span>
             </div>
             <p className="text-slate-300 text-[10px] leading-relaxed">
               {isFixedProxyActive
                 ? language === 'ml'
-                  ? 'SOCKS5 പ്രോക്സി (34.180.11.27:1080) തത്സമയം കണക്റ്റഡ് ആണ്. Upstox ഓർഡറുകളും API കോളുകളും ഈ ഫിക്സഡ് IP വഴി സുരക്ഷിതമായി റൂട്ട് ചെയ്യപ്പെടുന്നു.'
-                  : 'SOCKS5 proxy (34.180.11.27:1080) is actively verified. All Upstox orders and API requests route securely through this static IP.'
+                  ? `SOCKS5 പ്രോക്സി (${config.serverOutboundIp || liveContainerIp}) തത്സമയം കണക്റ്റഡ് ആണ്. Upstox ഓർഡറുകളും API കോളുകളും ഈ ഫിക്സഡ് IP വഴി സുരക്ഷിതമായി റൂട്ട് ചെയ്യപ്പെടുന്നു.`
+                  : `SOCKS5 proxy (${config.serverOutboundIp || liveContainerIp}) is actively verified. All Upstox orders and API requests route securely through this static IP.`
                 : language === 'ml'
                   ? 'പ്രോക്സി സ്റ്റാൻഡ്‌ബൈ മോഡിലാണ്. Upstox ലൈവ് എഞ്ചിൻ നേരിട്ട് 100% സുരക്ഷിതമായി പ്രവർത്തിക്കുന്നു.'
                   : 'Proxy is in standby. Upstox live engine communicates directly.'}

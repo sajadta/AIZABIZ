@@ -3,7 +3,7 @@
 export function isOptionInstrument(symbol?: string, instrumentToken?: string): boolean {
   const sym = String(symbol || '');
   const tok = String(instrumentToken || '');
-  return /\b(CE|PE)\b/i.test(sym) || sym.includes('CE') || sym.includes('PE') || tok.includes('FO');
+  return /(?:\b|\d)(CE|PE)(?:\b|$)/i.test(sym) || tok.includes('FO');
 }
 
 /**

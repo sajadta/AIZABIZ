@@ -21,6 +21,7 @@ interface AppChromeProps {
   onOpenAndroidModal: () => void;
   onOpenAlerts: () => void;
   onToggleBot: () => void;
+  onLockTerminal?: () => void;
   topSections: TopSectionsProps;
   tickerBar: TickerBarProps;
   inspection: InspectionProps;
@@ -35,6 +36,7 @@ export const AppChrome: React.FC<AppChromeProps> = ({
   onOpenAndroidModal,
   onOpenAlerts,
   onToggleBot,
+  onLockTerminal,
   topSections,
   tickerBar,
   inspection,
@@ -49,6 +51,7 @@ export const AppChrome: React.FC<AppChromeProps> = ({
       onOpenAndroidModal={onOpenAndroidModal}
       onOpenAlerts={onOpenAlerts}
       onToggleBot={onToggleBot}
+      onLockTerminal={onLockTerminal}
     />
 
     <AppTopSections {...topSections} />

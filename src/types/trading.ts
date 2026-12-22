@@ -65,6 +65,7 @@ export interface Position {
   target?: number;
   trailingStopLoss?: number;
   highestLTP?: number;
+  lowestLTP?: number;
   highestPnl?: number;
   highestNetPnl?: number;
   estimatedMaxOptionPrice?: number;
@@ -81,6 +82,35 @@ export interface Position {
     forecastedMaxOptionPrice: number;
     option1mTrendIntact: boolean;
     underlyingAligned: boolean;
+    parameterRegime?: 'STRONG_RALLY' | 'STEADY_HOLD' | 'WALL_CAUTION' | 'PARAMETER_REVERSAL';
+    parameterReasonMl?: string;
+    updatedAt: string;
+  };
+  liveParameterAudit?: {
+    regime: 'STRONG_RALLY' | 'STEADY_HOLD' | 'WALL_CAUTION' | 'PARAMETER_REVERSAL';
+    regimeMl: string;
+    shouldExpandTarget: boolean;
+    targetExpansionMult: number;
+    shouldTightenSl: boolean;
+    slTightenFactor: number;
+    shouldEarlyReversalExit: boolean;
+    reasonEn: string;
+    reasonMl: string;
+    metrics: {
+      delta: number;
+      gamma: number;
+      theta: number;
+      iv: number;
+      ivChangePct: number;
+      oi: number;
+      oiChange: number;
+      volume: number;
+      bidAskRatio: number;
+      callWallStrike: number;
+      putWallStrike: number;
+      underlyingLtp: number;
+      nearOiWall: boolean;
+    };
     updatedAt: string;
   };
   mode: ExecutionMode;
@@ -236,7 +266,10 @@ export interface BotConfig {
   candlestickPatternFilter: boolean; // Require Candlestick pattern validation
   telegramAlertsEnabled: boolean;
   telegramBotToken: string;
+  hasTelegramBotToken?: boolean;
   telegramChatId: string;
+  paperInitialCapital?: number;
+  paperBalanceResetAt?: number;
   autoSquareOffTime: string; // e.g. "15:15"
   allowedSymbols: string[];
   soundAlerts: boolean;

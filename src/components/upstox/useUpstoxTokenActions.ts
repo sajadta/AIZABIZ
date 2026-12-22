@@ -3,6 +3,7 @@ import type { Language } from '../../types';
 import { safeStorage } from '../../utils/storage';
 import type { UpstoxStatusMsg } from './upstoxModalTypes';
 import { errorMessage } from '../../utils/errors';
+import { apiFetch } from '../../utils/terminalAuth';
 
 interface UseUpstoxTokenActionsParams {
   language: Language;
@@ -37,7 +38,7 @@ export function useUpstoxTokenActions({
 
   const handleClearToken = async () => {
     try {
-      await fetch('/api/market/clear-token', { method: 'POST' });
+      await apiFetch('/api/market/clear-token', { method: 'POST' });
       setAccessToken('');
       safeStorage.removeItem('upstox_daily_token');
       safeStorage.removeItem('upstox_token_date');
@@ -59,12 +60,12 @@ export function useUpstoxTokenActions({
     setV3Loading(true);
     setStatusMsg(null);
     try {
-      const res = await fetch('/api/market/request-token-v3', {
+      const res = await apiFetch('/api/market/request-token-v3', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           apiKey: (apiKey || defaultApiKey).trim(),
-          apiSecret: apiSecret || defaultApiSecret,
+          apiSecret: apiSecret && apiSecret !== '••••••••' ? apiSecret : defaultApiSecret,
         }),
       });
       const data = await res.json();

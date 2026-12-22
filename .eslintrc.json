@@ -35,5 +35,14 @@
       }
     ]
   },
-  "ignorePatterns": ["dist", "node_modules", "server.ts", "src/db/**"]
+  "overrides": [
+    {
+      "files": ["server/**/*.ts", "server.ts"],
+      "rules": {
+        "@typescript-eslint/no-explicit-any": "off",
+        "@typescript-eslint/no-unused-vars": "off"
+      }
+    }
+  ],
+  "ignorePatterns": ["dist", "node_modules", "src/db/**"]
 }

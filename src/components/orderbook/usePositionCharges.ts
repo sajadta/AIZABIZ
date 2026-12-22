@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Position } from '../../types';
 import { calculateTradeCharges } from '../../utils/indicators';
+import { apiFetch } from '../../utils/terminalAuth';
 
 export interface PositionChargeDetails {
   brokerage: number;
@@ -73,7 +74,7 @@ export function usePositionCharges(pos: Position): PositionCharges {
         const prod = pos.productType || 'D';
         const currentPx = pos.currentLTP || pos.buyPrice;
         // Fetch Live Round-Trip Brokerage & Taxes directly from Upstox API via server cache
-        const r = await fetch(
+        const r = await apiFetch(
           `/api/market/brokerage?instrumentToken=${encodeURIComponent(instToken)}&quantity=${pos.quantity}&product=${prod}&buyPrice=${pos.buyPrice}&sellPrice=${currentPx}&roundTrip=true`,
         );
         if (r.ok) {

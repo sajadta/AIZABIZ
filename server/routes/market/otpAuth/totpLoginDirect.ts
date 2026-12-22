@@ -10,6 +10,7 @@ import {
 import { saveTokenBackupToDisk } from '../../../lib/tokens';
 import { savePostgresDb } from '../../../services/persistence';
 import { publishTokenToCloudRelay, resetVerifiedTokenCache } from '../../../services/tokenSync';
+import { applyUpstoxTokenToConfig } from '../../../services/tokenActivationState';
 
 export interface DirectTotpLoginContext {
   res: Response;
@@ -44,17 +45,14 @@ export async function completeDirectTotpLogin({
     const token = data.access_token || data.data?.access_token;
 
     if (token) {
-      upstoxConfig.accessToken = token;
-      upstoxConfig.userName =
-        data.user_name || data.data?.user_name || process.env.UPSTOX_USER_NAME || '';
-      upstoxConfig.userEmail = data.email || data.data?.email || upstoxConfig.userEmail || '';
-      upstoxConfig.userClientCode =
-        data.user_id || data.data?.user_id || process.env.UPSTOX_CLIENT_CODE || '';
-      upstoxConfig.tokenGeneratedAt = new Date().toLocaleTimeString('en-IN');
-      upstoxConfig.tokenExpiresAt = 'Tomorrow 03:30 AM';
-      if (!botConfig.userExplicitlySelectedMode) {
-        botConfig.mode = 'UPSTOX_LIVE';
-      }
+      applyUpstoxTokenToConfig(upstoxConfig, botConfig, {
+        accessToken: token,
+        userName: data.user_name || data.data?.user_name || process.env.UPSTOX_USER_NAME || '',
+        userEmail: data.email || data.data?.email || upstoxConfig.userEmail || '',
+        userClientCode:
+          data.user_id || data.data?.user_id || process.env.UPSTOX_CLIENT_CODE || '',
+        tokenExpiresAt: 'Tomorrow 03:30 AM',
+      });
       invalidTokens.delete(token);
       resetVerifiedTokenCache();
       setCachedUpstoxLivePositions({ timestamp: 0, list: [] });
@@ -73,10 +71,12 @@ export async function completeDirectTotpLogin({
         userClientCode: upstoxConfig.userClientCode,
       });
     } else {
-      const errMsg =
-        data.errors?.[0]?.message ||
-        data.message ||
-        "ആദ്യം OTP ബോക്സ് ഒഴിച്ചിട്ട് 'സേവ് ചെയ്തു കണക്റ്റ് ചെയ്യുക' അമർത്തി ഫോണിലേക്ക് SMS OTP വരുത്തുക, എന്നിട്ട് ആ 6-അക്ക OTP ഇവിടെ നൽകുക.";
+      let errMsg = data.errors?.[0]?.message || data.message;
+      if (data.errors?.[0]?.errorCode === 'UDAPI100097' || errMsg === 'Invalid Credentials') {
+        errMsg = 'നൽകിയ 6-അക്ക OTP / Authenticator (TOTP) കോഡ് തെറ്റാണ് അല്ലെങ്കിൽ സമയം കഴിഞ്ഞു. ദയവായി Google Authenticator-ൽ കാണുന്ന പുതിയ 6-അക്ക കോഡ് നൽകുക.';
+      } else if (!errMsg) {
+        errMsg = "നൽകിയ 6-അക്ക കോഡ് അസാധുവാണ്. ദയവായി Google Authenticator-ലെ Upstox TOTP കോഡോ ഫോണിൽ ലഭിച്ച SMS OTP-യോ നൽകുക.";
+      }
       return res.status(400).json({
         success: false,
         error: errMsg,

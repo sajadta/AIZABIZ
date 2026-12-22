@@ -7,17 +7,46 @@ import fsSync from "fs";
 import path from "path";
 import os from "os";
 import { botConfig, botLogs, paperPositions, paperTradeHistory, upstoxConfig, resetPaperTradingState } from "../state";
-import { savePostgresDb, isPostgresAvailable, setPostgresAvailable } from "../services/persistence";
+import { savePostgresDb, isPostgresAvailable } from "../services/persistence";
 import { fetchLiveUpstoxCharges } from "../lib/charges";
-import { db } from "../../src/db/index";
-import { tradeHistory } from "../../src/db/schema";
+import { db } from "../../src/db/index.ts";
+import { tradeHistory } from "../../src/db/schema.ts";
 import { desc } from "drizzle-orm";
+import {
+  MAX_ARCHIVED_TRADES,
+  mergeUniqueTradeHistory,
+  saveTradeHistoryArchive,
+  loadTradeHistoryArchive,
+} from "../services/tradeHistoryArchive";
+import {
+  escapeHtml,
+  maskMobile,
+  maskProxyUrl,
+  maskSecret,
+  requireTerminalAuth,
+} from "../lib/securityLock";
 
 export function registerSystemRoutes(app: express.Application) {
-app.get("/api/debug-state", (req, res) => {
+app.get("/api/debug-state", requireTerminalAuth, (req, res) => {
   res.json({
-    upstoxConfig,
-    botConfig,
+    upstoxConfig: {
+      hasApiKey: Boolean(upstoxConfig.apiKey),
+      hasApiSecret: Boolean(upstoxConfig.apiSecret),
+      hasAccessToken: Boolean(upstoxConfig.accessToken),
+      hasPin: Boolean(upstoxConfig.pin),
+      hasTotpSecret: Boolean(upstoxConfig.totpSecret),
+      maskedMobile: maskMobile(upstoxConfig.mobile),
+      maskedProxyUrl: maskProxyUrl(upstoxConfig.outboundProxyUrl),
+      userName: upstoxConfig.userName,
+      userClientCode: upstoxConfig.userClientCode,
+      redirectUri: upstoxConfig.redirectUri,
+      tokenGeneratedAt: upstoxConfig.tokenGeneratedAt,
+      tokenExpiresAt: upstoxConfig.tokenExpiresAt,
+    },
+    botConfig: {
+      ...botConfig,
+      telegramBotToken: maskSecret(botConfig.telegramBotToken),
+    },
     paperPositions,
     botLogs: botLogs.slice(0, 5),
   });
@@ -59,10 +88,20 @@ app.get('/sw.js', (req: Request, res: Response) => {
 app.get('/api/download/launcher', (req: Request, res: Response) => {
   res.setHeader('Content-Disposition', 'attachment; filename="AIZABIZ-Trading-Terminal.html"');
   res.setHeader('Content-Type', 'text/html');
-  const rawHost = req.get('x-forwarded-host') || req.get('host') || '';
-  const isLocal = !rawHost || rawHost.includes('localhost') || rawHost.includes('127.0.0.1');
-  const cleanHost = isLocal ? 'ais-dev-2kuhbzz5qyj5zbysxk6da3-173711515136.asia-southeast1.run.app' : rawHost;
-  const target = `https://${cleanHost}/?source=mobile_launcher`;
+  const rawHost = String(req.get('x-forwarded-host') || req.get('host') || '');
+  const sanitizedHost = /^[a-zA-Z0-9.:-]+$/.test(rawHost) ? rawHost : '';
+  const isLocal = !sanitizedHost || sanitizedHost.includes('localhost') || sanitizedHost.includes('127.0.0.1');
+  const cleanHost = isLocal
+    ? escapeHtml((() => {
+        try {
+          return process.env.APP_URL ? new URL(process.env.APP_URL).host : 'localhost:3000';
+        } catch {
+          return 'localhost:3000';
+        }
+      })())
+    : escapeHtml(sanitizedHost);
+  const scheme = isLocal ? 'http' : 'https';
+  const target = `${scheme}://${cleanHost}/?source=mobile_launcher`;
   const launcherHtml = `<!DOCTYPE html>
 <html>
 <head>
@@ -96,16 +135,48 @@ app.get('/api/download/icon', (req: Request, res: Response) => {
   res.download(p, 'aizabiz-icon-512.png');
 });
 
-app.get('/api/history', async (req, res) => {
+app.get('/api/history', requireTerminalAuth, async (req, res) => {
+  const requestedMode = String(req.query.mode || '').trim();
+  const applyModeFilter = (rows: any[]) => {
+    const normalized = (rows || []).map((t: any) => ({
+      ...t,
+      mode: t?.mode === 'UPSTOX_LIVE' ? 'UPSTOX_LIVE' : 'PAPER_TRADING',
+    }));
+    if (requestedMode === 'PAPER_TRADING' || requestedMode === 'UPSTOX_LIVE') {
+      return normalized.filter((t: any) => t.mode === requestedMode);
+    }
+    return normalized;
+  };
+
+  const archiveTrades = loadTradeHistoryArchive();
   if (!isPostgresAvailable()) {
-    return res.json(paperTradeHistory);
+    return res.json(applyModeFilter(mergeUniqueTradeHistory(paperTradeHistory, archiveTrades, MAX_ARCHIVED_TRADES)));
   }
   try {
-    const rows = await db.select().from(tradeHistory).orderBy(desc(tradeHistory.closeTime)).limit(200);
-    res.json(rows.length > 0 ? rows : paperTradeHistory);
-  } catch (e) {
-    setPostgresAvailable(false);
-    res.json(paperTradeHistory);
+    const rows = await db
+      .select()
+      .from(tradeHistory)
+      .orderBy(desc(tradeHistory.closeTime))
+      .limit(MAX_ARCHIVED_TRADES);
+    const normalizedSqlRows = rows.map((row: any) => ({
+      ...row,
+      id: row.tradeId || String(row.id),
+      openTime: row.openTime ? new Date(row.openTime).toISOString() : undefined,
+      closeTime: row.closeTime ? new Date(row.closeTime).toISOString() : undefined,
+    }));
+    const combinedDbAndArchive = mergeUniqueTradeHistory(
+      normalizedSqlRows,
+      archiveTrades,
+      MAX_ARCHIVED_TRADES,
+    );
+    res.json(
+      applyModeFilter(
+        mergeUniqueTradeHistory(paperTradeHistory, combinedDbAndArchive, MAX_ARCHIVED_TRADES),
+      ),
+    );
+  } catch (error) {
+    console.error('History query failed:', error instanceof Error ? error.message : 'Unknown error');
+    res.json(applyModeFilter(mergeUniqueTradeHistory(paperTradeHistory, archiveTrades, MAX_ARCHIVED_TRADES)));
   }
 });
 
@@ -119,42 +190,28 @@ const handlePaperReset = async (req: Request, res: Response) => {
   } catch {
     // Ignored
   }
-  try {
-    const tmpState = path.join(os.tmpdir(), "upstox_algo_state.json");
-    const tmpLocal = path.join(os.tmpdir(), "upstox_algo_local_db.json");
-    if (fsSync.existsSync(tmpState)) fsSync.unlinkSync(tmpState);
-    if (fsSync.existsSync(tmpLocal)) fsSync.unlinkSync(tmpLocal);
-  } catch {
-    // Ignored
-  }
-  if (isPostgresAvailable()) {
-    try {
-      await db.delete(tradeHistory);
-    } catch {
-      // Ignored
-    }
-  }
+  saveTradeHistoryArchive(paperTradeHistory);
   savePostgresDb().catch(() => { /* ignore */ });
   return res.json({
     success: true,
-    message: `Paper trading account successfully reset to ₹${finalCap.toLocaleString("en-IN")} initial balance with 0 trade history.`,
+    message: `Paper trading balance reset to ₹${finalCap.toLocaleString("en-IN")} while permanently preserving ${paperTradeHistory.length} historical trades.`,
     balance: finalCap,
     positions: [],
     orders: [],
-    history: []
+    history: paperTradeHistory
   });
 };
 
-app.post('/api/paper/reset', handlePaperReset);
-app.post('/api/paper-trading/reset', handlePaperReset);
+app.post('/api/paper/reset', requireTerminalAuth, handlePaperReset);
+app.post('/api/paper-trading/reset', requireTerminalAuth, handlePaperReset);
 
-app.post('/api/bot/clear-ip-warning', (req: Request, res: Response) => {
+app.post('/api/bot/clear-ip-warning', requireTerminalAuth, (req: Request, res: Response) => {
   botLogs.splice(0, botLogs.length, ...botLogs.filter((l) => !l.message?.includes('static IP restrictions')));
   savePostgresDb().catch(() => { /* ignore */ });
   return res.json({ success: true, count: botLogs.length });
 });
 
-app.post("/api/bot/sync-history-brokerage", async (req: Request, res: Response) => {
+app.post("/api/bot/sync-history-brokerage", requireTerminalAuth, async (req: Request, res: Response) => {
   try {
     const token = upstoxConfig.accessToken;
     if (!token) return res.status(401).json({ error: "No Upstox token" });

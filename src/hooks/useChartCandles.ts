@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import type { CandleData } from '../types';
 import { enrichCandlesWithIndicators } from '../utils/indicators';
-import { safeStorage } from '../utils/storage';
+import { apiFetch } from '../utils/terminalAuth';
 
 interface UseChartCandlesParams {
   accessToken: string;
@@ -29,7 +29,7 @@ export const useChartCandles = ({
     candlesAbortRef.current = ctrl;
     const timeoutId = setTimeout(() => ctrl.abort(), 5500);
 
-    const token = accessToken || safeStorage.getItem('upstox_daily_token') || '';
+    const token = accessToken || '';
     const headers: Record<string, string> = {};
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
@@ -37,7 +37,7 @@ export const useChartCandles = ({
 
     try {
       const url = `/api/market/candles?symbol=${encodeURIComponent(selectedSymbol)}&interval=${chartInterval}&instrumentKey=${encodeURIComponent(selectedInstrumentKey)}`;
-      const res = await fetch(url, { headers, signal: ctrl.signal });
+      const res = await apiFetch(url, { headers, signal: ctrl.signal });
       if (res.ok && !ctrl.signal.aborted) {
         const json = await res.json();
         if (

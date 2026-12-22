@@ -90,11 +90,11 @@ export function buildDirectiveChecklist(hasToken: boolean): DirectiveCheckItem[]
     },
     {
       id: 'DIR_10_EARLY_INVALIDATION',
-      titleEn: '35s Parameter Invalidation Cut & ₹400 Max Stop-Loss Cap',
+      titleEn: '45s Reversal Cut, 3m Stagnation Time-Stop & ₹480 Brokerage-Aware Net Risk Cap',
       titleMl:
-        'പരാമീറ്ററുകൾ തിരിഞ്ഞാൽ സ്റ്റോപ്പ്-ലോസിന് കാത്തുനിൽക്കാതെ ഉടൻ കട്ട് ചെയ്യുന്ന സുരക്ഷ',
+        'പരാമീറ്ററുകൾ തിരിഞ്ഞാൽ 45s കട്ട്, 3m സ്റ്റാഗ്നേഷൻ കട്ട് & ₹480 Net Risk Cap',
       status: Number(botConfig.stopLossPercent || 12.0) <= 22.0 ? 'ACTIVE_OK' : 'WARN',
-      detailMl: `പരമാവധി നഷ്ടം ₹400-ൽ താഴെയായി പരിമിതപ്പെടുത്തിയിരിക്കുന്നു (നിലവിൽ Config: ${botConfig.stopLossPercent}%).`,
+      detailMl: `ബ്രോക്കറേജ് ഉൾപ്പെടെയുള്ള അറ്റ നഷ്ടം ₹380–₹480 പരിധിയിൽ നിയന്ത്രിച്ചിരിക്കുന്നു (Config: ${botConfig.stopLossPercent}%).`,
     },
     {
       id: 'DIR_11_COOLDOWN_ANTICHURN',
@@ -124,12 +124,12 @@ export function buildDirectiveChecklist(hasToken: boolean): DirectiveCheckItem[]
     },
     {
       id: 'DIR_14_ZERO_LOSS_INSTITUTIONAL_VAULT',
-      titleEn: 'Anti-Micro Scalp Protocol & Risk-Free Breakeven Lock (+12% / +₹180)',
+      titleEn: 'Volatility-Safe Trailing Ratchet & Risk-Free Breakeven Lock (Min % Guard)',
       titleMl:
-        'ആന്റി-മൈക്രോ സ്കാൽപ്: ₹25-₹100 പീനട്ട് എക്സിറ്റ് പൂർണ്ണമായി ഒഴിവാക്കി മാക്സിമം പ്രോഫിറ്റിലേക്ക് റൈഡ് ചെയ്യൽ',
+        'വോളട്ടിലിറ്റി സൗഹൃദ Trailing Ratchet & മിനിമം % ഗാർഡുള്ള Risk-Free Breakeven Lock',
       status: 'ACTIVE_OK',
       detailMl:
-        '+12% ലാഭത്തിൽ എത്തുമ്പോൾ സ്റ്റോപ്പ്-ലോസ് കോസ്റ്റ്+ബ്രോക്കറേജിലേക്ക് മാറ്റി റിസ്ക്-ഫ്രീ ആക്കുന്നു; ചെറിയ ചിലമ്പലുകളിൽ വിൽക്കാതെ പരമാവധി ലാഭത്തിലേക്ക് റൈഡ് ചെയ്യുന്നു.',
+        'ഉയർന്ന പ്രീമിയം ഓപ്ഷനുകളിൽ 1-2% നോയിസിൽ premature exit ഒഴിവാക്കി, ശരിയായ ശതമാനം മുന്നേറ്റം (+4.5%–+6.5%) കഴിഞ്ഞ് മാത്രം Stop-Loss ബ്രോക്കറേജിന് മുകളിലേക്ക് ലോക്ക് ചെയ്യുന്നു.',
     },
     {
       id: 'DIR_15_PEAK_CLIMAX_HARVESTER',

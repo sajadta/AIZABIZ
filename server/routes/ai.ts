@@ -4,6 +4,7 @@ import type { Request, Response } from "express";
 import { GoogleGenAI, Type } from "@google/genai";
 import { botConfig } from "../state";
 import { savePostgresDb } from "../services/persistence";
+import { requireTerminalAuth } from "../lib/securityLock";
 
 export function registerAiRoutes(app: express.Application) {
 // 10. Gemini AI Live Market & Algorithmic Analysis Engine (with aliases)
@@ -130,7 +131,7 @@ Provide both English and Malayalam (മലയാളം)  explanations for the us
       success: true,
       data: {
         ...parsed,
-        analyzedAt: new Date().toLocaleTimeString("en-IN"),
+        analyzedAt: new Date().toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata" }),
       },
     });
   } catch (error: any) {
@@ -182,11 +183,11 @@ Provide both English and Malayalam (മലയാളം)  explanations for the us
   }
 };
 
-app.post("/api/gemini/market-analysis", handleGeminiAnalysis);
-app.post("/api/gemini/analyze", handleGeminiAnalysis);
+app.post("/api/gemini/market-analysis", requireTerminalAuth, handleGeminiAnalysis);
+app.post("/api/gemini/analyze", requireTerminalAuth, handleGeminiAnalysis);
 
 // 10. AI Diagnostics & Support Chat
-app.post("/api/gemini/chat", async (req: Request, res: Response) => {
+app.post("/api/gemini/chat", requireTerminalAuth, async (req: Request, res: Response) => {
   const { message, systemStatus, geminiApiKey } = req.body;
   const apiKey = geminiApiKey || process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -223,7 +224,7 @@ app.post("/api/gemini/chat", async (req: Request, res: Response) => {
 });
 
 // 11. Telegram Alert Integration & Test Route
-app.post("/api/telegram/test-alert", async (req: Request, res: Response) => {
+app.post("/api/telegram/test-alert", requireTerminalAuth, async (req: Request, res: Response) => {
   const { botToken, chatId } = req.body;
   const token = botToken || botConfig.telegramBotToken;
   const chat = chatId || botConfig.telegramChatId;

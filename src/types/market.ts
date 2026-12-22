@@ -133,6 +133,7 @@ export interface TradingSignal {
     chartStructurePatternMl: string;
     nearestSupport: number;
     nearestResistance: number;
+    underlyingSpotLtp?: number;
     atr14?: number;
     clearRunwayPoints: number;
     corporateHeavyweightScore: number; // -100 to +100
@@ -170,6 +171,8 @@ export interface TradingSignal {
     ltp: number;
     expiry: string;
     delta: number;
+    gamma?: number;
+    theta?: number;
     lotSize?: number;
     iv?: number;
     oi?: number;

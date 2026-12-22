@@ -3,24 +3,30 @@ import { botLogs, paperOrders, paperPositions } from '../../../state';
 import { strikeDailyEntryCount } from '../antiChurn';
 import { sendTelegramNotification } from '../../notifications';
 import { savePostgresDb } from '../../persistence';
+import type { SizedOptionCandidate, TrackedBotPosition } from './tradeTypes';
+import { formatIstTimeString } from '../../../lib/history/timeUtils';
 
-export function executePaperEntry(cand: any): void {
+export function executePaperEntry(
+  cand: SizedOptionCandidate,
+  activePositions?: TrackedBotPosition[],
+): void {
   const logMsg = cand.isEquityTrade
     ? `[PAPER MICRO-CAPITAL COMPOUNDING] Top Setup Confirmed (${cand.signal.confidenceScore}%): BUY ${cand.stockSymbol} [${cand.targetQuantity} Shares @ ₹${cand.optionPrice} | Value: ₹${cand.totalTradeCost} + Brokerage: ₹${cand.totalTradeBrokerage.toFixed(2)} = Total: ₹${cand.totalRequiredCashWithBrokerage} | Target: ₹${cand.effectiveTarget1} (+₹${cand.expectedNetProfit})]. Capital Compounding Active!`
     : `[PAPER MODE] Top Alpha Setup Confirmed (${cand.signal.confidenceScore}%): ${cand.isOptionSellingEntry ? 'SHORT SELLING' : 'BUYING'} ${cand.optionSymbol} [${cand.affordableLots} Lot = ${cand.targetQuantity} Qty @ ₹${cand.optionPrice} (${cand.execOrderType}) | Premium: ₹${cand.totalTradeCost.toLocaleString('en-IN')} + Est. Brokerage: ₹${cand.totalTradeBrokerage.toFixed(2)} = Total: ₹${cand.totalRequiredCashWithBrokerage.toLocaleString('en-IN')} | Est. Net Profit: +₹${cand.expectedNetProfit}].`;
 
   botLogs.unshift({
     id: Date.now().toString(),
-    time: new Date().toLocaleTimeString(),
+    time: formatIstTimeString(),
     message: logMsg,
     type: 'TRADE',
   });
   if (botLogs.length > 200) botLogs.length = 200;
 
-  const newPosId = 'POS' + Date.now();
+  const openMs = Date.now();
+  const newPosId = 'POS' + openMs;
   paperOrders.unshift({
-    id: 'ORD' + Date.now(),
-    orderId: 'PAP_' + Date.now().toString().slice(-6),
+    id: 'ORD' + openMs,
+    orderId: 'PAP_' + openMs.toString().slice(-6),
     positionId: newPosId,
     symbol: cand.optionSymbol,
     instrumentKey: cand.optInstrumentKey,
@@ -33,8 +39,8 @@ export function executePaperEntry(cand: any): void {
     price: cand.optionPrice,
     executedPrice: cand.optionPrice,
     status: 'COMPLETE',
-    timestamp: new Date().toLocaleTimeString('en-IN'),
-    time: new Date().toISOString(),
+    timestamp: formatIstTimeString(),
+    time: new Date(openMs).toISOString(),
     mode: 'PAPER_TRADING',
     isOption: !cand.isEquityTrade,
   });
@@ -42,9 +48,10 @@ export function executePaperEntry(cand: any): void {
     strikeDailyEntryCount[cand.optInstrumentKey] =
       (strikeDailyEntryCount[cand.optInstrumentKey] || 0) + 1;
   }
-  paperPositions.push({
+  const newPaperPos: TrackedBotPosition = {
     id: newPosId,
-    openedAtMs: Date.now(),
+    openedAtMs: openMs,
+    openTime: new Date(openMs).toISOString(),
     symbol: cand.optionSymbol,
     instrumentKey: cand.optInstrumentKey,
     underlyingInstrumentKey: cand.signal.underlyingInstrumentKey,
@@ -63,12 +70,27 @@ export function executePaperEntry(cand: any): void {
       cand.signal.target2 ||
       cand.signal.target1,
     estimatedMinutesToTarget: cand.signal.institutionalQuantAnalysis?.estimatedMinutesToTarget,
+    entryDelta: Number(cand.bestCandidate?.delta || cand.signal?.recommendedOptionStrike?.delta || 0.48),
+    entryGamma: Number(cand.bestCandidate?.gamma || cand.signal?.recommendedOptionStrike?.gamma || 0.001),
+    entryTheta: Number(cand.bestCandidate?.theta || cand.signal?.recommendedOptionStrike?.theta || -8),
+    entryIv: Number(cand.bestCandidate?.iv || cand.signal?.recommendedOptionStrike?.iv || 15),
+    entryOi: Number(cand.bestCandidate?.oi || 0),
+    entryOiChange: Number(cand.bestCandidate?.oiChange || 0),
+    entryVolume: Number(cand.bestCandidate?.volume || 0),
+    entryBidAskRatio: Number(cand.bestCandidate?.bidAskRatio || 1),
+    entryCallWallStrike: Number(cand.bestCandidate?.callWallStrike || 0),
+    entryPutWallStrike: Number(cand.bestCandidate?.putWallStrike || 0),
+    expiryDate: cand.bestCandidate?.expiryDate || '',
     type: cand.execTransactionType,
     optionStrategyType: cand.isOptionSellingEntry ? 'OPTION_SELLING' : 'OPTION_BUYING',
     mode: 'PAPER_TRADING',
-    openedAt: new Date().toLocaleTimeString('en-IN'),
+    openedAt: formatIstTimeString(),
     isOption: !cand.isEquityTrade,
-  });
+  };
+  paperPositions.push(newPaperPos);
+  if (activePositions && activePositions !== paperPositions) {
+    activePositions.push(newPaperPos);
+  }
   savePostgresDb().catch(() => {
     /* ignore */
   });

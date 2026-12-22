@@ -18,6 +18,7 @@ import {
   applyCorsMiddleware, applySecurityFirewall, applyApiTokenAdoption, applyApiErrorHandler,
 } from "./server/middleware";
 import { registerSystemRoutes } from "./server/routes/system";
+import { registerAuthLockRoutes } from "./server/routes/authLock";
 import { registerRoutes } from "./server/routes";
 import { registerTradingRoutes } from "./server/routes/trading";
 import { registerAiRoutes } from "./server/routes/ai";
@@ -41,6 +42,7 @@ const PORT = cliPort || (process.env.RENDER ? (Number(process.env.PORT) || 3000)
 app.use(express.urlencoded({ extended: true, limit: "10mb" }));
 
 // ================= API ROUTES =================
+registerAuthLockRoutes(app);
 registerSystemRoutes(app);
 registerRoutes(app);
 registerTradingRoutes(app);
@@ -48,7 +50,7 @@ registerAiRoutes(app);
 registerMarketRoutes(app);
 registerBotRoutes(app);
 
-// Render 24x7 anti-sleep / keep-alive wakeup engine
+// 24x7 anti-sleep / keep-alive wakeup engine
 startWakeupEngine(PORT);
 
 applyApiTokenAdoption(app);
@@ -61,4 +63,5 @@ bootstrap(app, PORT).catch(err => {
   process.exit(1);
 });
 
+// eslint-disable-next-line no-var
 declare global { var io: any; }

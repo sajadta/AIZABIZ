@@ -4,6 +4,7 @@ import type { Order, Position, Language } from '../../types';
 import type { ViewChartFn } from './types';
 import { PairedTradeCard } from './PairedTradeCard';
 import { OrderRow } from './OrderRow';
+import { RunningPositionsBanner } from './RunningPositionsBanner';
 interface OrdersTabProps {
   positions: Position[];
   orders: Order[];
@@ -70,6 +71,7 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
           </button>
         </div>
       </div>
+      <RunningPositionsBanner positions={positions} language={language} onViewChart={onViewChart} />
       {/* If PAIRED mode is active, display the completed paired trades with date & buy+sell together */}
       {ordersViewMode === 'PAIRED' ? (
         tradeHistory.length === 0 ? (

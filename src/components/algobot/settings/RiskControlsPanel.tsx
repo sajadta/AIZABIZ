@@ -142,6 +142,82 @@ export const RiskControlsPanel: React.FC<RiskControlsPanelProps> = ({
           className="w-4 h-4 accent-indigo-500 rounded cursor-pointer"
         />
       </div>
+      {/* Trading Strategy & Option Execution Mode Selectors */}
+      <div className="pt-2 border-t border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label
+            htmlFor="algo-strategy-select"
+            className="text-xs font-bold text-white block mb-1"
+          >
+            {language === 'ml' ? 'ട്രേഡിംഗ് സ്ട്രാറ്റജി (Strategy Engine)' : 'Trading Strategy Engine'}
+          </label>
+          <select
+            id="algo-strategy-select"
+            value={botConfig.selectedStrategy}
+            onChange={(e) =>
+              onUpdateBotConfig({
+                selectedStrategy: e.target.value as BotConfig['selectedStrategy'],
+              })
+            }
+            className="w-full px-2.5 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs font-semibold text-white focus:outline-none focus:border-indigo-400"
+          >
+            <option value="PROFIT_MAX_100_PERCENT_MATRIX">
+              {language === 'ml'
+                ? '7-Layer Profit Matrix (സന്തുലിത ക്വാണ്ട്)'
+                : '7-Layer Institutional Profit Matrix'}
+            </option>
+            <option value="SUPERTREND_EMA_CONFLUENCE">
+              {language === 'ml'
+                ? 'SuperTrend + EMA ട്രെൻഡ് കൺഫ്ലുവൻസ്'
+                : 'SuperTrend & EMA Confluence'}
+            </option>
+            <option value="RSI_MOMENTUM_BREAKOUT">
+              {language === 'ml'
+                ? 'RSI മൊമെന്റം ബ്രേക്ക്ഔട്ട്'
+                : 'RSI Momentum Breakout'}
+            </option>
+            <option value="VWAP_INSTITUTIONAL_REVERSION">
+              {language === 'ml'
+                ? 'VWAP ഇൻസ്റ്റിറ്റ്യൂഷണൽ ബൗൺസ്'
+                : 'VWAP Institutional Bounce'}
+            </option>
+          </select>
+        </div>
+        <div>
+          <label
+            htmlFor="algo-option-mode-select"
+            className="text-xs font-bold text-white block mb-1"
+          >
+            {language === 'ml' ? 'ഓപ്ഷൻ എക്സിക്യൂഷൻ മോഡ്' : 'Option Execution Mode'}
+          </label>
+          <select
+            id="algo-option-mode-select"
+            value={botConfig.optionStrategyMode || 'HYBRID_AUTO_REGIME'}
+            onChange={(e) =>
+              onUpdateBotConfig({
+                optionStrategyMode: e.target.value as BotConfig['optionStrategyMode'],
+              })
+            }
+            className="w-full px-2.5 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs font-semibold text-white focus:outline-none focus:border-emerald-400"
+          >
+            <option value="HYBRID_AUTO_REGIME">
+              {language === 'ml'
+                ? 'ഓട്ടോ ഹൈബ്രിഡ് (മാർജിൻ/വിക്സ് അനുസരിച്ച്)'
+                : 'Hybrid Auto Regime (Margin & VIX Smart)'}
+            </option>
+            <option value="OPTION_BUYING">
+              {language === 'ml'
+                ? 'ഓപ്ഷൻ ബയിംഗ് (CE / PE വാങ്ങൽ)'
+                : 'Option Buying Only (CE / PE)'}
+            </option>
+            <option value="OPTION_SELLING">
+              {language === 'ml'
+                ? 'ഓപ്ഷൻ സെല്ലിംഗ് (₹1.1L+ മാർജിൻ ആവശ്യം)'
+                : 'Option Selling (Requires ₹1.1L+ SPAN Margin)'}
+            </option>
+          </select>
+        </div>
+      </div>
       {/* Option Strike Recommendation toggle */}
       <div className="pt-2 border-t border-slate-800 flex items-center justify-between">
         <div>

@@ -164,9 +164,18 @@ export const QuantCockpit: React.FC<QuantCockpitProps> = ({
                 {language === 'ml' ? 'സ്ട്രാറ്റജി & ഡയറക്ഷൻ:' : 'Strategy & Direction:'}
               </span>
               <span className="text-emerald-300 font-bold">
-                {language === 'ml'
-                  ? '⚡ ഓട്ടോ ഹൈബ്രിഡ് (ട്രെൻഡ് അനുസരിച്ച് CE/PE)'
-                  : '⚡ Auto Hybrid (CE/PE Breakout)'}
+                {botConfig.selectedStrategy === 'SUPERTREND_EMA_CONFLUENCE'
+                  ? '⚡ SuperTrend + EMA'
+                  : botConfig.selectedStrategy === 'RSI_MOMENTUM_BREAKOUT'
+                    ? '⚡ RSI Momentum Breakout'
+                    : botConfig.selectedStrategy === 'VWAP_INSTITUTIONAL_REVERSION'
+                      ? '⚡ VWAP Reversion'
+                      : '⚡ 7-Layer Profit Matrix'}{' '}
+                ({botConfig.optionStrategyMode === 'OPTION_SELLING'
+                  ? 'SELL'
+                  : botConfig.optionStrategyMode === 'OPTION_BUYING'
+                    ? 'BUY'
+                    : 'HYBRID'})
               </span>
             </div>
             <div className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800">

@@ -7,7 +7,7 @@ export interface UnderlyingReversalResult {
 }
 
 export const isCallOptionSymbol = (symbol: string | undefined): boolean =>
-  /\bCE\b/i.test(symbol || '');
+  /(?:\b|\d)CE(?:\b|$)/i.test(symbol || '');
 
 export const detectUnderlyingReversal = (
   underlyingSignal: any,

@@ -17,11 +17,33 @@ import { formatUpstoxQuotesToStandardList } from './market/quoteFormatter';
 export { formatUpstoxQuotesToStandardList };
 
 let isFetchingCentralQuotes = false;
+let centralQuote429UntilMs = 0;
 let inFlightYahooFallback: Promise<any[]> | null = null;
 let lastYahooFallbackQuotes: { timestamp: number; quotes: any[] } = {
   timestamp: 0,
   quotes: [],
 };
+
+export function isQuotesRateLimited(): boolean {
+  return Date.now() < centralQuote429UntilMs;
+}
+
+export function markQuotesRateLimited(durationMs = 15000): void {
+  centralQuote429UntilMs = Math.max(centralQuote429UntilMs, Date.now() + durationMs);
+}
+
+export function syncGlobalQuotesFromMap(quoteDataMap: Record<string, any>): void {
+  if (!quoteDataMap || typeof quoteDataMap !== 'object') return;
+  for (const [k, v] of Object.entries(quoteDataMap)) {
+    if (!v || typeof v !== 'object') continue;
+    globalLiveQuotes[k] = { ...(globalLiveQuotes[k] || {}), ...v };
+    const tok = (v as any)?.instrument_token;
+    if (tok) {
+      globalLiveQuotes[tok] = { ...(globalLiveQuotes[tok] || {}), ...v };
+    }
+  }
+  globalLiveQuotes['last_update'] = new Date().toISOString();
+}
 
 export async function refreshCentralUpstoxQuotes(tokenOverride?: string, customSymbols?: string) {
   const token = tokenOverride || upstoxConfig.accessToken;
@@ -38,6 +60,8 @@ export async function refreshCentralUpstoxQuotes(tokenOverride?: string, customS
     'BSE_INDEX|SENSEX',
     'BSE_INDEX|BANKEX',
     'NSE_INDEX|Nifty Fin Service',
+    'NSE_INDEX|NIFTY MID SELECT',
+    'NSE_INDEX|India VIX',
     'NSE_EQ|INE002A01018', // RELIANCE
     'NSE_EQ|INE040A01034', // HDFCBANK
     'NSE_EQ|INE467B01029', // TCS
@@ -63,6 +87,44 @@ export async function refreshCentralUpstoxQuotes(tokenOverride?: string, customS
   });
 
   const symbols = customSymbols || keysArray.join(',');
+  if (!customSymbols && isQuotesRateLimited()) {
+    if (getLastQuotesCache().quotes.length > 0 && Date.now() - getLastQuotesCache().timestamp < 6000) {
+      return getLastQuotesCache();
+    }
+    try {
+      const ltpJson: any = await resilientFetchJson(
+        `https://api.upstox.com/v2/market-quote/ltp?instrument_key=${encodeURIComponent(symbols)}`,
+        {
+          headers: {
+            Accept: 'application/json',
+            Authorization: `Bearer ${token}`,
+            'Api-Version': '2.0',
+          },
+        },
+        0,
+        4000,
+      );
+      if (ltpJson?.status === 'success' && ltpJson?.data) {
+        syncGlobalQuotesFromMap(ltpJson.data);
+        const ltpQuotes = formatUpstoxQuotesToStandardList(ltpJson.data);
+        if (ltpQuotes.length > 0) {
+          setLastQuotesCache({
+            timestamp: Date.now(),
+            data: { ...(getLastQuotesCache().data || {}), ...ltpJson.data },
+            quotes: ltpQuotes,
+          });
+          return getLastQuotesCache();
+        }
+      }
+    } catch {
+      // Ignored
+    }
+    if (getLastQuotesCache().quotes.length > 0) return getLastQuotesCache();
+    const fb = await fetchRealNseQuotesFallback();
+    if (fb.length > 0) return { timestamp: Date.now(), data: {}, quotes: fb };
+    return getLastQuotesCache();
+  }
+
   if (!customSymbols) isFetchingCentralQuotes = true;
 
   try {
@@ -79,9 +141,38 @@ export async function refreshCentralUpstoxQuotes(tokenOverride?: string, customS
         },
       },
     ).finally(() => clearTimeout(upstoxTimer));
-    if (response.ok) {
+    if (response.status === 429) {
+      markQuotesRateLimited(15000);
+      if (!customSymbols) {
+        const ltpJson: any = await resilientFetchJson(
+          `https://api.upstox.com/v2/market-quote/ltp?instrument_key=${encodeURIComponent(symbols)}`,
+          {
+            headers: {
+              Accept: 'application/json',
+              Authorization: `Bearer ${token}`,
+              'Api-Version': '2.0',
+            },
+          },
+          0,
+          4000,
+        );
+        if (ltpJson?.status === 'success' && ltpJson?.data) {
+          syncGlobalQuotesFromMap(ltpJson.data);
+          const ltpQuotes = formatUpstoxQuotesToStandardList(ltpJson.data);
+          if (ltpQuotes.length > 0) {
+            setLastQuotesCache({
+              timestamp: Date.now(),
+              data: { ...(getLastQuotesCache().data || {}), ...ltpJson.data },
+              quotes: ltpQuotes,
+            });
+            return getLastQuotesCache();
+          }
+        }
+      }
+    } else if (response.ok) {
       const data = await response.json();
       if (data?.status === 'success' && data?.data) {
+        syncGlobalQuotesFromMap(data.data);
         const formattedQuotes = formatUpstoxQuotesToStandardList(data.data);
         if (formattedQuotes.length > 0 && !customSymbols) {
           const fallbackQuotes = await fetchRealNseQuotesFallback();

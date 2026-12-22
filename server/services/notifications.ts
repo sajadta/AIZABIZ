@@ -1,14 +1,30 @@
 import { botConfig } from "../state";
+import { isRunningUnderTest } from "../lib/testEnv";
 
-export async function sendTelegramNotification(message: string) {
+export interface TelegramNotificationOptions {
+  /** Only intended for explicit unit tests injecting a mock transport. */
+  forceInTest?: boolean;
+  transport?: typeof fetch;
+}
+
+export async function sendTelegramNotification(
+  message: string,
+  options?: TelegramNotificationOptions,
+) {
+  if (isRunningUnderTest() && !options?.forceInTest) {
+    return;
+  }
+
   const token = botConfig.telegramBotToken;
   const chatId = botConfig.telegramChatId;
   if (!botConfig.telegramAlertsEnabled || !token || !chatId) return;
 
+  const fetchImpl = options?.transport ?? fetch;
+
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 4000);
-    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    const res = await fetchImpl(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({

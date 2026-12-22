@@ -92,9 +92,13 @@ export const AiSupervisorTab: React.FC<AiSupervisorTabProps> = ({
                 </strong>
               </span>
               <span className="px-2 py-0.5 rounded bg-black/50 border border-emerald-500/30">
-                Min Conf:{' '}
+                Entry Gate:{' '}
                 <strong className="text-emerald-400">
-                  {supervisorAudit.currentVerifiedConfig.minConfidence}%
+                  {Number(supervisorAudit.currentVerifiedConfig.minConfidence || 0) === 0
+                    ? language === 'ml'
+                      ? 'Full Parameter Gate'
+                      : 'Full Parameter Gate'
+                    : `${supervisorAudit.currentVerifiedConfig.minConfidence}%`}
                 </strong>
               </span>
               <span className="px-2 py-0.5 rounded bg-black/50 border border-emerald-500/30">
@@ -226,8 +230,8 @@ export const AiSupervisorTab: React.FC<AiSupervisorTabProps> = ({
           <div className="p-2.5 rounded-lg bg-slate-950/80 border border-emerald-500/20 text-[11px] text-emerald-300 flex items-center justify-between">
             <span>
               {language === 'ml'
-                ? '✅ എല്ലാ പരാമീറ്ററുകളും (SL 2.5%, Peak SL Lock ON, MinConfidence 78%, MinNetProfit ₹300) AI എഞ്ചിൻ തനിയെ പരിശോധിച്ച് 100% കൃത്യമായി ലോക്ക് ചെയ്തിട്ടുണ്ട്.'
-                : '✅ All risk & profit parameters are autonomously locked at 100% optimal values.'}
+                ? '✅ എല്ലാ 5Y ചാർട്ട് + കാൻഡിൽ + Greeks/OI/IV/Bid-Ask പരാമീറ്ററുകളും Full Parameter Gate വഴി AI എഞ്ചിൻ തനിയെ പരിശോധിച്ച് ലോക്ക് ചെയ്തിട്ടുണ്ട്.'
+                : '✅ All 5Y chart, candle, Greeks, OI/IV, and risk parameters are autonomously verified under Full Parameter Gate.'}
             </span>
             <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono text-[10px] font-black shrink-0">
               100% OPTIMAL

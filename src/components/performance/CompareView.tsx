@@ -12,6 +12,7 @@ interface CompareViewProps {
   todayTrades: Position[];
   todayMetrics: PerformanceMetrics;
   allTimeMetrics: PerformanceMetrics;
+  activePositionsCount?: number;
 }
 
 export const CompareView: FC<CompareViewProps> = ({
@@ -20,6 +21,7 @@ export const CompareView: FC<CompareViewProps> = ({
   todayTrades,
   todayMetrics,
   allTimeMetrics,
+  activePositionsCount = 0,
 }) => {
   const isTodayPositive = todayMetrics.totalNetRealizedPnL >= 0;
   const isAllTimePositive = allTimeMetrics.totalNetRealizedPnL >= 0;
@@ -40,7 +42,10 @@ export const CompareView: FC<CompareViewProps> = ({
                   : "📅 Today's Trading Performance"}
               </h4>
               <span className="text-[10px] text-slate-400 font-mono">
-                {todayIst} • {todayTrades.length} {language === 'ml' ? 'ട്രേഡുകൾ' : 'Trades'}
+                {todayIst} • {todayTrades.length} {language === 'ml' ? 'പൂർത്തിയായത്' : 'Closed'}
+                {activePositionsCount > 0
+                  ? ` • ${activePositionsCount} ${language === 'ml' ? 'ഓപ്പൺ' : 'Open'}`
+                  : ''}
               </span>
             </div>
           </div>

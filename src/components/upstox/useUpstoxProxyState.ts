@@ -2,23 +2,20 @@ import { useEffect, useState } from 'react';
 import type { UpstoxApiConfig } from '../../types';
 import type { UpstoxStatusMsg } from './upstoxModalTypes';
 import { errorMessage } from '../../utils/errors';
-
-export const DEFAULT_PROXY_URL = 'socks5://upstoxuser:Sajad9847989434@34.180.11.27:1080';
+import { apiFetch } from '../../utils/terminalAuth';
 
 export function useUpstoxProxyState(
   config: UpstoxApiConfig,
   setStatusMsg: (msg: UpstoxStatusMsg) => void,
 ) {
-  const [proxyUrlInput, setProxyUrlInput] = useState<string>(DEFAULT_PROXY_URL);
+  const [proxyUrlInput, setProxyUrlInput] = useState<string>('');
   const [isFixedProxyActive, setIsFixedProxyActive] = useState<boolean>(
     Boolean(config.isFixedProxyActive),
   );
   const [isTestingProxy, setIsTestingProxy] = useState<boolean>(false);
   const [showProxyConfig, setShowProxyConfig] = useState<boolean>(false);
   const [containerIp, setContainerIp] = useState<string>(
-    config.serverSecondaryIp && config.serverSecondaryIp !== '34.180.11.27'
-      ? config.serverSecondaryIp
-      : 'Detecting...',
+    config.actualDetectedIp || config.serverSecondaryIp || 'Detecting...',
   );
   const [proxyError, setProxyError] = useState<string>(config.proxyError || '');
 
@@ -38,7 +35,7 @@ export function useUpstoxProxyState(
     setStatusMsg(null);
     try {
       const targetVal = remove ? '' : proxyUrlInput;
-      const res = await fetch('/api/market/proxy-config', {
+      const res = await apiFetch('/api/market/proxy-config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ proxyUrl: targetVal }),

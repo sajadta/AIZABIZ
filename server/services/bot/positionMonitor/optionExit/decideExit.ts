@@ -10,7 +10,9 @@ import { evaluateOptionExitRules } from './exitRules';
 import { resolveForecastedMaxPrice } from './forecastTarget';
 import { resolveDynamicTargetPrice } from './dynamicTarget';
 import { confirmStaticStopLossBreach } from './slBreach';
+import { evaluateLivePositionParameters } from './liveParameterAnalysis';
 import type { OptionExitDecision, OptionExitDecisionParams } from './exitDecisionTypes';
+import { formatIstTimeString } from '../../../../lib/history/timeUtils';
 
 export type { OptionExitDecision, OptionExitDecisionParams } from './exitDecisionTypes';
 
@@ -24,6 +26,7 @@ export async function decideOptionExit(
     latestUnderlyingSig,
     openedMs,
     optCandlesActive,
+    liveChainMetrics,
   } = params;
   let isOption1mTrendIntact = true;
   let isOptionClimaxReversal = false;
@@ -57,7 +60,7 @@ export async function decideOptionExit(
       if (!pos.btstHoldLogged) {
         botLogs.unshift({
           id: Date.now().toString(),
-          time: new Date().toLocaleTimeString(),
+          time: formatIstTimeString(),
           message: `[DELIVERY BTST HOLD] ${pos.symbol} നിലവിൽ ലാഭകരമാകാൻ സാധ്യതയുള്ളതിനാൽ നാളത്തേക്ക് ഹോൾഡ് ചെയ്യുന്നു. (Sentiment: ${latestUnderlyingSig?.sentiment || 'BULLISH'})`,
           type: 'INFO',
         });
@@ -99,12 +102,33 @@ export async function decideOptionExit(
   //    ALL live market parameters (EMA9/21, SuperTrend, MACD, RSI, Corporate Heavyweights, Global Macro, Option Bid/Ask & OI)
   //    on every cycle before locking or exiting!"
 
+  const peakLtpPreview = Number(pos.highestLTP || ltp);
+  const tradeAgeSeconds = openedMs > 0 ? (Date.now() - openedMs) / 1000 : 999;
+
+  // Continuous post-entry evaluation of live Greeks, IV, OI walls, Bid/Ask depth & 1m trend
+  const liveParameterAudit = evaluateLivePositionParameters({
+    pos,
+    ltp,
+    highestLtp: peakLtpPreview,
+    pnlPercent,
+    tradeAgeSeconds,
+    isCallOption,
+    isUnderlyingParametersReversing,
+    isOption1mTrendIntact,
+    isOptionClimaxReversal,
+    isOption1mBreakingDown,
+    liveChainMetrics,
+  });
+  pos.liveParameterAudit = liveParameterAudit;
+
   const dynamicTargetPrice = resolveDynamicTargetPrice({
     pos,
     latestUnderlyingSig,
     forecastedMaxPrice,
     ltp,
     isUnderlyingParametersReversing,
+    shouldExpandTarget: liveParameterAudit.shouldExpandTarget,
+    targetExpansionMult: liveParameterAudit.targetExpansionMult,
   });
 
   const perShareBrokerage = roundTripTax / Math.max(1, pos.quantity || 1);
@@ -127,6 +151,7 @@ export async function decideOptionExit(
   );
   const netPeakPoints = Math.max(0, peakLtp - breakEvenWithBrokerage);
   const netCurrentPoints = ltp - breakEvenWithBrokerage;
+  const peakNetProfit = Number(((peakLtp - pos.buyPrice) * qty - roundTripTax).toFixed(2));
 
   // Multi-Parameter Exhaustion / Peak Inflection Detection
   const indLive = latestUnderlyingSig?.indicators;
@@ -135,28 +160,30 @@ export async function decideOptionExit(
   const macroNow = latestUnderlyingSig?.institutionalQuantAnalysis?.globalMacroAlignment || 'MIXED';
   const isUnderlyingAtExtremeExhaustion = Boolean(
     indLive &&
-    ((isCallOption && indLive.rsi?.value >= 78 && indLive.macd?.hist <= 0) ||
-      (!isCallOption && indLive.rsi?.value <= 22 && indLive.macd?.hist >= 0)),
+    ((isCallOption && indLive.rsi?.value >= 74 && indLive.macd?.hist <= 0) ||
+      (!isCallOption && indLive.rsi?.value <= 26 && indLive.macd?.hist >= 0)),
   );
   const isCorporateOrMacroTurningAgainst =
     (isCallOption && (corpScoreNow <= -30 || macroNow === 'BEARISH')) ||
     (!isCallOption && (corpScoreNow >= 30 || macroNow === 'BULLISH'));
 
-  // Scale-Invariant Peak Inflection: Triggers when price achieved momentum (>= 5% peak gain)
-  // AND underlying parameters actively turn against the position or hit extreme overbought/exhaustion.
-  // Genuine Peak Inflection & Top Climax Alert:
-  // ONLY triggers when trade has reached SUBSTANTIAL profit (>= 25%) AND encounters major institutional exhaustion or underlying reversal!
-  // Strictly prevents premature exits on normal 1-minute consolidation pullbacks.
+  // Genuine Peak Inflection & Top Alert:
+  // Triggers once trade reaches >= 7.5% peak gain (or >=₹350 peak net profit) AND sees climax wick,
+  // underlying reversal, or extreme exhaustion — tightening trailing SL tightly right underneath peak.
   const isPeakInflectionAlert =
-    peakGainPct >= 25.0 &&
+    (peakGainPct >= 7.5 || peakNetProfit >= (isMicroDeployedOpt ? 150 : 350)) &&
     netCurrentPoints > 0 &&
     ((isOptionClimaxReversal &&
-      (isUnderlyingParametersReversing || isCorporateOrMacroTurningAgainst)) ||
-      (ltp >= forecastedMaxPrice * 0.96 &&
+      (isUnderlyingParametersReversing ||
+        isCorporateOrMacroTurningAgainst ||
+        !isOption1mTrendIntact)) ||
+      (ltp >= forecastedMaxPrice * 0.94 &&
         (isUnderlyingParametersReversing ||
           isUnderlyingAtExtremeExhaustion ||
-          isCorporateOrMacroTurningAgainst)) ||
-      (isUnderlyingParametersReversing && dropFromPeakPct >= 7.5));
+          isCorporateOrMacroTurningAgainst ||
+          isOptionClimaxReversal)) ||
+      ((isUnderlyingParametersReversing || isUnderlyingAtExtremeExhaustion) &&
+        dropFromPeakPct >= Math.max(2.5, dynamicPeakPullbackPct)));
 
   const candidateStopLoss = computeTrailingStopLadder({
     staticStopLossPrice,
@@ -165,15 +192,30 @@ export async function decideOptionExit(
     ltp,
     buyPrice: pos.buyPrice,
     posNetPnL,
+    peakNetProfit,
     peakGainPct,
     peakLtp,
     breakEvenWithBrokerage,
     minZeroLossPrice,
+    isPeakExhaustion:
+      isPeakInflectionAlert ||
+      ((peakGainPct >= 10.0 || peakNetProfit >= (isMicroDeployedOpt ? 180 : 400)) &&
+        isOptionClimaxReversal),
+    dynamicPeakPullbackPct,
   });
+  let parameterTightenedStop = candidateStopLoss;
+  if (liveParameterAudit.shouldTightenSl && netCurrentPoints > 0) {
+    const paramSl = Number((peakLtp * liveParameterAudit.slTightenFactor).toFixed(2));
+    if (paramSl >= minZeroLossPrice) {
+      parameterTightenedStop = Math.max(parameterTightenedStop, paramSl);
+    }
+  }
   const previousLockedStop = Number(
     pos.lockedStopLossPrice || activeTracker?.lockedStopLossPrice || staticStopLossPrice,
   );
-  const dynamicStopLossPrice = Number(Math.max(previousLockedStop, candidateStopLoss).toFixed(2));
+  const dynamicStopLossPrice = Number(
+    Math.max(previousLockedStop, parameterTightenedStop).toFixed(2),
+  );
   pos.lockedStopLossPrice = dynamicStopLossPrice;
   pos.stopLoss = dynamicStopLossPrice;
   pos.trailingStopLoss = dynamicStopLossPrice;
@@ -181,9 +223,8 @@ export async function decideOptionExit(
     activeTracker.lockedStopLossPrice = dynamicStopLossPrice;
   }
 
-  const hasReachedForecastTarget = ltp >= dynamicTargetPrice * 0.99;
+  const hasReachedForecastTarget = ltp >= dynamicTargetPrice * 0.98;
 
-  const tradeAgeSeconds = openedMs > 0 ? (Date.now() - openedMs) / 1000 : 999;
   const isInitialWiggleProtected =
     tradeAgeSeconds < 120 && !isUnderlyingParametersReversing && !isOption1mBreakingDown;
 
@@ -208,7 +249,9 @@ export async function decideOptionExit(
     pnlPercent,
     peakLtp,
     peakGainPct,
+    peakNetProfit,
     dropFromPeakPct,
+    dynamicPeakPullbackPct,
     posPnL,
     posNetPnL,
     roundTripTax,
@@ -227,9 +270,14 @@ export async function decideOptionExit(
     isSmallCapitalSafeZone,
     isOptionClimaxReversal,
     isOption1mBreakingDown,
+    isOption1mTrendIntact,
+    isPeakInflectionAlert,
+    isUnderlyingAtExtremeExhaustion,
     isUnderlyingParametersReversing,
     underlyingReversalDetails,
     isEodSquareOff,
+    shouldEarlyReversalExit: liveParameterAudit.shouldEarlyReversalExit,
+    liveParameterReason: liveParameterAudit.reasonEn,
   });
   // An end-of-day square-off always wins over the intraday rules.
   if (!shouldSell && exitRules.shouldSell) {
@@ -237,15 +285,8 @@ export async function decideOptionExit(
     sellReason = exitRules.sellReason;
   }
 
-  const isFakePullbackHold =
-    !shouldSell &&
-    ltp > dynamicStopLossPrice &&
-    !isUnderlyingParametersReversing &&
-    !isOption1mBreakingDown &&
-    ltp < (pos.highestLTP || ltp);
-
   const protectedNetFloorRupees =
-    peakGainPct >= 4.5 && netPeakPoints > 0
+    dynamicStopLossPrice >= breakEvenWithBrokerage && netPeakPoints > 0
       ? Math.max(0, Math.round((dynamicStopLossPrice - pos.buyPrice) * qty - roundTripTax))
       : -maxAllowedRupeeLoss;
 
@@ -261,6 +302,7 @@ export async function decideOptionExit(
     isPeakInflectionAlert,
     hasReachedForecastTarget,
     posPnL,
+    liveParameterAudit,
   });
 
   return { shouldSell, sellReason, dynamicStopLossPrice, qty, posProdCode, posTrackerKey };

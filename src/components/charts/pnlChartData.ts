@@ -1,6 +1,7 @@
-// Cumulative PnL series for the equity curve: groups realised PnL by day and
+// Cumulative PnL series for the equity curve: groups realised PnL by IST day and
 // falls back to a trade-by-trade progression for single-day histories.
 import type { Position } from '../../types';
+import { formatIstTime, getIstDateKey, getTodayIstDateString, toEpochMs } from '../../utils/istTime';
 
 export interface PnLChartPoint {
   date: string;
@@ -18,18 +19,18 @@ export function buildPnLChartData(
 
   // Sort trade history by closeTime ascending (oldest first)
   const sortedTrades = [...tradeHistory].sort((a, b) => {
-    const timeA = a.closeTime ? new Date(a.closeTime).getTime() : 0;
-    const timeB = b.closeTime ? new Date(b.closeTime).getTime() : 0;
+    const timeA = toEpochMs(a.closeTime) ?? toEpochMs(a.openedAtMs) ?? 0;
+    const timeB = toEpochMs(b.closeTime) ?? toEpochMs(b.openedAtMs) ?? 0;
     return timeA - timeB;
   });
 
-  // Group realized PnL by calendar date
+  // Group realized PnL by IST calendar date (YYYY-MM-DD)
   const dailyMap = new Map<string, { pnl: number; count: number; rawDate: Date }>();
 
   sortedTrades.forEach((trade) => {
-    const d = trade.closeTime ? new Date(trade.closeTime) : new Date();
-    // Format YYYY-MM-DD for grouping
-    const dateKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const ms = toEpochMs(trade.closeTime) ?? toEpochMs(trade.openedAtMs) ?? Date.now();
+    const d = new Date(ms);
+    const dateKey = getIstDateKey(ms) || getTodayIstDateString();
 
     const realized = trade.realizedPnL || 0;
     const existing = dailyMap.get(dateKey);
@@ -47,6 +48,7 @@ export function buildPnLChartData(
     const points: PnLChartPoint[] = [];
     const singleDay = Array.from(dailyMap.values())[0];
     const dayLabel = singleDay.rawDate.toLocaleDateString(language === 'ml' ? 'ml-IN' : 'en-US', {
+      timeZone: 'Asia/Kolkata',
       month: 'short',
       day: 'numeric',
     });
@@ -64,7 +66,7 @@ export function buildPnLChartData(
     sortedTrades.forEach((t, idx) => {
       running += t.realizedPnL || 0;
       const tradeTime = t.closeTime
-        ? new Date(t.closeTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        ? formatIstTime(t.closeTime, { withSeconds: false })
         : `T-${idx + 1}`;
 
       points.push({
@@ -98,6 +100,7 @@ export function buildPnLChartData(
   dailyMap.forEach((val) => {
     runningCumulative += val.pnl;
     const displayLabel = val.rawDate.toLocaleDateString(language === 'ml' ? 'ml-IN' : 'en-US', {
+      timeZone: 'Asia/Kolkata',
       month: 'short',
       day: 'numeric',
     });
