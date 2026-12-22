@@ -76,7 +76,7 @@ export default defineConfig({
           if (!id.includes('node_modules')) return;
           if (id.includes('react-dom') || /node_modules\/react\//.test(id)) return 'react-vendor';
           if (/node_modules\/(recharts|d3|lightweight-charts)\//.test(id)) return 'charts-vendor';
-          if (/node_modules\/(lucide-react|motion)\//.test(id)) return 'ui-vendor';
+          if (/node_modules\/lucide-react\//.test(id)) return 'ui-vendor';
         },
       },
     },

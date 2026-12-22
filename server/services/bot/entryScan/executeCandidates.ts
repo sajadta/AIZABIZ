@@ -39,7 +39,7 @@ export async function executeTopCandidates({
     activePositions.length < maxAllowedConcurrent &&
     !botConfig.dailyLossLocked &&
     !isDailyTradeLimitReached &&
-    (!isInPostExitCooldown || marketAlphaCandidates.some((c) => (c.signal?.confidenceScore ?? 0) >= 75)) &&
+    !isInPostExitCooldown &&
     isTradingDay &&
     isTradingHours
   ) {

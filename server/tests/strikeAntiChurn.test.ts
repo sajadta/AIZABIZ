@@ -74,7 +74,7 @@ test('blocks re-buying SENSEX 84600 CE right after booking +₹669 profit and bl
     true,
   );
 
-  // Only after 45m+ AND breaking cleanly above prior peak (+2% => >= ₹415) is a rare 2nd breakout allowed
+  // Even 50 minutes later AND breaking above prior peak, MAX_STRIKE_ENTRIES_TRENDING = 1 keeps this strike blocked for the day
   assert.equal(
     isStrikeChurnBlocked({
       optionSymbol: 'SENSEX 84600 CE',
@@ -83,11 +83,11 @@ test('blocks re-buying SENSEX 84600 CE right after booking +₹669 profit and bl
       liveOptLtp: 416.0,
       nowMs: exitAt + 50 * 60 * 1000,
     }),
-    false,
+    true,
   );
 });
 
-test('blocks same-index same-direction (SENSEX CE) wave churn for 5m, while allowing opposite PE or other indices', () => {
+test('blocks same-index same-direction (SENSEX CE) wave churn for 12m, while allowing opposite PE or other indices', () => {
   resetAntiChurnState();
   const exitAt = Date.now() - 3 * 60 * 1000;
   const closedTrade = {
@@ -103,19 +103,7 @@ test('blocks same-index same-direction (SENSEX CE) wave churn for 5m, while allo
   };
   paperTradeHistory.unshift(closedTrade);
 
-  // Adjacent strike SENSEX 84700 CE within 5 minutes -> BLOCKED
-  assert.equal(
-    isStrikeChurnBlocked({
-      optionSymbol: 'SENSEX 84700 CE',
-      optInstrumentKey: 'BSE_FO|SENSEX84700CE',
-      activeSessionTrades: [closedTrade],
-      liveOptLtp: 330,
-      nowMs: exitAt + 3 * 60 * 1000,
-    }),
-    true,
-  );
-
-  // After 5m+, a fresh untouched adjacent strike SENSEX 84700 CE is allowed
+  // Adjacent strike SENSEX 84700 CE within 12 minutes -> BLOCKED
   assert.equal(
     isStrikeChurnBlocked({
       optionSymbol: 'SENSEX 84700 CE',
@@ -123,6 +111,18 @@ test('blocks same-index same-direction (SENSEX CE) wave churn for 5m, while allo
       activeSessionTrades: [closedTrade],
       liveOptLtp: 330,
       nowMs: exitAt + 6 * 60 * 1000,
+    }),
+    true,
+  );
+
+  // After 12m+, a fresh untouched adjacent strike SENSEX 84700 CE is allowed
+  assert.equal(
+    isStrikeChurnBlocked({
+      optionSymbol: 'SENSEX 84700 CE',
+      optInstrumentKey: 'BSE_FO|SENSEX84700CE',
+      activeSessionTrades: [closedTrade],
+      liveOptLtp: 330,
+      nowMs: exitAt + 13 * 60 * 1000,
     }),
     false,
   );

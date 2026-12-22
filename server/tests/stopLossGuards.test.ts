@@ -5,19 +5,19 @@ import { calculateOptionStopLoss, canEnterTradeAfterExit } from './helpers';
 test('calculateOptionStopLoss guarantees at least 6 points breathing room on option strike', () => {
   const res = calculateOptionStopLoss(50.0, 50, 12.0);
   assert.ok(res.optionSlPoints >= 6.0, 'SL points must be at least 6.0');
-  assert.equal(res.staticStopLossPrice, 42.0);
+  assert.equal(res.staticStopLossPrice, 42.2);
   assert.ok(
     res.maxAllowedRupeeLoss >= 300,
     'Max rupee loss must be at least ₹300 to survive 1m noise',
   );
-  assert.ok(res.maxAllowedRupeeLoss <= 650, 'Max rupee loss must not exceed safety cap ₹650');
+  assert.ok(res.maxAllowedRupeeLoss <= 390, 'Max rupee loss must not exceed tighter safety cap ₹390');
 });
 
 test('calculateOptionStopLoss handles expensive options safely without blowing account cap', () => {
   const res = calculateOptionStopLoss(120.0, 50, 12.0);
-  assert.ok(res.maxAllowedRupeeLoss <= 650, 'Account risk per trade capped safely');
+  assert.ok(res.maxAllowedRupeeLoss <= 390, 'Account risk per trade capped safely at ₹390');
   assert.ok(res.staticStopLossPrice < 120.0);
-  assert.ok(res.optionSlPoints * res.qty <= 650, 'Rupee risk must stay inside the cap');
+  assert.ok(res.optionSlPoints * res.qty <= 390, 'Rupee risk must stay inside the cap');
 });
 
 test('calculateOptionStopLoss tightens nano positions so a single tick cannot wipe the trade', () => {

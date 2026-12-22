@@ -72,7 +72,7 @@ test('computeTrailingStopLadder locks substantial profit in the 14-22% rally ban
     isPeakExhaustion: true,
     dynamicPeakPullbackPct: 2.2,
   });
-  assert.ok(exhausted >= 115, `expected tight peak-exhaustion lock >= 115, got ${exhausted}`);
+  assert.ok(exhausted >= 112 && exhausted < 115, `expected runner-friendly peak-exhaustion lock in [112, 115), got ${exhausted}`);
 });
 
 test('computeTrailingStopLadder uses rupee peakNetProfit to ratchet high-premium options even below 12%', () => {

@@ -90,8 +90,8 @@ export function evaluateOptionExitRules(p: OptionExitRulesParams): OptionExitRul
   const netRiskCapExceeded =
     roundTripTax > 0 &&
     posNetPnL <= -maxAllowedRupeeLoss &&
-    posPnL <= -Math.max(250, roundTripTax * 3) &&
-    tradeAgeSeconds >= 45 &&
+    posPnL <= -Math.max(200, roundTripTax * 2.5) &&
+    tradeAgeSeconds >= 25 &&
     !isInitialWiggleProtected;
   const stagnationLossCutTriggered =
     tradeAgeSeconds >= 180 &&
@@ -149,18 +149,18 @@ export function evaluateOptionExitRules(p: OptionExitRulesParams): OptionExitRul
           : `[SMART STOP HIT] Price dropped below Auto-SL ₹${dynamicStopLossPrice.toFixed(2)} (${profitDiff.toFixed(2)}%). Exited early to minimize loss.`;
   }
 
-  // 3. Top-climax peak harvester (captures top reversals & ATR pullbacks after meaningful profit)
-  const minHarvestNetProfit = isMicroDeployedOpt ? 60 : 120;
-  const climaxPullbackPct = Math.max(2.6, Number((dynamicPeakPullbackPct * 1.15).toFixed(2)));
-  const inflectionPullbackPct = Math.max(3.2, Number((dynamicPeakPullbackPct * 1.35).toFixed(2)));
-  const deepPeakPullbackPct = Math.max(6.5, Number((dynamicPeakPullbackPct * 2.4).toFixed(2)));
+  // 3. Top-climax peak harvester (captures top reversals & ATR pullbacks after meaningful runner profit)
+  const minHarvestNetProfit = isMicroDeployedOpt ? 90 : 250;
+  const climaxPullbackPct = Math.max(4.0, Number((dynamicPeakPullbackPct * 1.45).toFixed(2)));
+  const inflectionPullbackPct = Math.max(4.8, Number((dynamicPeakPullbackPct * 1.65).toFixed(2)));
+  const deepPeakPullbackPct = Math.max(7.5, Number((dynamicPeakPullbackPct * 2.6).toFixed(2)));
   if (
     !shouldSell &&
-    (peakGainPct >= 10.0 || effectivePeakNet >= (isMicroDeployedOpt ? 180 : 400)) &&
+    (peakGainPct >= 15.0 || effectivePeakNet >= (isMicroDeployedOpt ? 260 : 850)) &&
     posNetPnL >= minHarvestNetProfit &&
     ((isOptionClimaxReversal && dropFromPeakPct >= climaxPullbackPct) ||
       (isPeakInflectionAlert && dropFromPeakPct >= inflectionPullbackPct) ||
-      ((peakGainPct >= 20.0 || effectivePeakNet >= 950) && dropFromPeakPct >= deepPeakPullbackPct) ||
+      ((peakGainPct >= 24.0 || effectivePeakNet >= 1500) && dropFromPeakPct >= deepPeakPullbackPct) ||
       (isUnderlyingParametersReversing && dropFromPeakPct >= inflectionPullbackPct))
   ) {
     shouldSell = true;
@@ -183,9 +183,9 @@ export function evaluateOptionExitRules(p: OptionExitRulesParams): OptionExitRul
   // 5. Pre-emptive profit lock on underlying reversal
   if (
     !shouldSell &&
-    (peakGainPct >= 7.5 || effectivePeakNet >= (isMicroDeployedOpt ? 150 : 350)) &&
+    (peakGainPct >= 12.0 || effectivePeakNet >= (isMicroDeployedOpt ? 200 : 650)) &&
     posNetPnL > 0 &&
-    dropFromPeakPct >= 2.8 &&
+    dropFromPeakPct >= 4.2 &&
     isUnderlyingParametersReversing
   ) {
     shouldSell = true;

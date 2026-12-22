@@ -90,19 +90,19 @@ export function buildDirectiveChecklist(hasToken: boolean): DirectiveCheckItem[]
     },
     {
       id: 'DIR_10_EARLY_INVALIDATION',
-      titleEn: '45s Reversal Cut, 3m Stagnation Time-Stop & ₹480 Brokerage-Aware Net Risk Cap',
+      titleEn: '25s Net Cap Cut, 3m Stagnation Time-Stop & ₹390 Brokerage-Aware Risk Cap',
       titleMl:
-        'പരാമീറ്ററുകൾ തിരിഞ്ഞാൽ 45s കട്ട്, 3m സ്റ്റാഗ്നേഷൻ കട്ട് & ₹480 Net Risk Cap',
+        'പരാമീറ്ററുകൾ തിരിഞ്ഞാൽ 25s കട്ട്, 3m സ്റ്റാഗ്നേഷൻ കട്ട് & ₹390 Net Risk Cap',
       status: Number(botConfig.stopLossPercent || 12.0) <= 22.0 ? 'ACTIVE_OK' : 'WARN',
-      detailMl: `ബ്രോക്കറേജ് ഉൾപ്പെടെയുള്ള അറ്റ നഷ്ടം ₹380–₹480 പരിധിയിൽ നിയന്ത്രിച്ചിരിക്കുന്നു (Config: ${botConfig.stopLossPercent}%).`,
+      detailMl: `ബ്രോക്കറേജ് ഉൾപ്പെടെയുള്ള അറ്റ നഷ്ടം ₹300–₹390 പരിധിയിൽ നിയന്ത്രിച്ചിരിക്കുന്നു (Config: ${botConfig.stopLossPercent}%).`,
     },
     {
       id: 'DIR_11_COOLDOWN_ANTICHURN',
-      titleEn: '5-Min Global Cooldown, 30-Min Strike Lockout & 1 Entry/Day Max Anti-Churn Guard',
-      titleMl: 'സ്മാർട്ട് സ്ട്രൈക്ക് ലോക്കൗട്ട് & വൻ ലാഭ ബ്രേക്ക്ഔട്ട് റീ-എൻട്രി (Smart Re-Entry)',
+      titleEn: '2m/3m Strict Cooldown, 12m Same-Side Wave Guard & 1 Entry/Strike/Day Cap',
+      titleMl: '2m/3m കർശന കൂൾഡൗൺ, 12m വേവ് ഗാർഡ് & സ്ട്രൈക്കിന് ദിനം 1 എൻട്രി പരിധി',
       status: 'ACTIVE_OK',
       detailMl:
-        'ചെറിയ ലാഭങ്ങൾക്കായി വീണ്ടും എടുത്ത് ബ്രോക്കറേജ് നഷ്ടപ്പെടുന്നത് തടയുന്നു; അതേസമയം മുൻ ട്രേഡ് ലാഭത്തിലാണെങ്കിൽ വലിയ ബ്രേക്ക്ഔട്ടുകൾക്ക് 3 മിനിറ്റിനു ശേഷം വീണ്ടും എൻട്രി നൽകുന്നു.',
+        'ലാഭ/നഷ്ട എക്സിറ്റുകൾക്ക് ശേഷം ഉടൻ വീണ്ടും ഓവർട്രേഡ് ചെയ്ത് ബ്രോക്കറേജും ടോപ്-ബയ് നഷ്ടവും ഉണ്ടാകുന്നത് തടയാൻ സ്ട്രൈക്കിന് ദിവസം 1 എൻട്രി മാത്രമായി പരിമിതപ്പെടുത്തി.',
     },
     {
       id: 'DIR_12_CHOP_0DTE_TIME',

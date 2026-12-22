@@ -279,7 +279,7 @@ export async function scanIndexCandidates(params: ScanIndexCandidatesParams): Pr
           !isUnderlyingAlreadyOpen &&
           !botConfig.dailyLossLocked &&
           !isDailyTradeLimitReached &&
-          (!isInPostExitCooldown || Number(signal?.confidenceScore || 0) >= 75) &&
+          !isInPostExitCooldown &&
           isTradingDay &&
           isTradingHours &&
           verifiedRealOptionStrike &&

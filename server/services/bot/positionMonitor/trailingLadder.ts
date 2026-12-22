@@ -33,8 +33,8 @@ export const computeTrailingStopLadder = ({
 }: TrailingLadderInput): number => {
   let candidateStopLoss = staticStopLossPrice;
 
-  const tier0NetTrigger = isMicroDeployedOpt ? 45 : 75;
-  const tier1NetTrigger = isMicroDeployedOpt ? 85 : 150;
+  const tier0NetTrigger = isMicroDeployedOpt ? 45 : 180;
+  const tier1NetTrigger = isMicroDeployedOpt ? 85 : 300;
   const effectivePeakNet = Math.max(posNetPnL, Number(peakNetProfit ?? 0));
   const slCushion = Math.max(0.25, Number((avgOptionAtr * 0.2).toFixed(2)));
   const maxNonTriggerSlCap = Number(Math.max(staticStopLossPrice, ltp - 0.15).toFixed(2));
@@ -42,15 +42,13 @@ export const computeTrailingStopLadder = ({
   const netPeakPoints = Math.max(0, peakLtp - breakEvenWithBrokerage);
 
   // Tier 0: breakeven (including brokerage) once LTP clears it by a cushion, so
-  // cheap options never get a stop at or above the live price.
-  // Require a minimum percentage move alongside rupee triggers so high-premium
-  // contracts (e.g. ₹490–₹530 SENSEX) are not strangled by 1.2%–2.4% noise.
-  const tier0MinPctForRupee = isMicroDeployedOpt ? 4.0 : 4.5;
-  const tier1MinPctForRupee = isMicroDeployedOpt ? 4.5 : 5.5;
-  const tier2MinPctForRupee = isMicroDeployedOpt ? 5.0 : 6.5;
+  // winning trades survive early 1-minute noise instead of stopping out near ₹0.
+  const tier0MinPctForRupee = isMicroDeployedOpt ? 4.5 : 5.5;
+  const tier1MinPctForRupee = isMicroDeployedOpt ? 5.5 : 7.5;
+  const tier2MinPctForRupee = isMicroDeployedOpt ? 6.0 : 8.0;
 
   if (
-    (peakGainPct >= 6.0 || (effectivePeakNet >= tier0NetTrigger && peakGainPct >= tier0MinPctForRupee)) &&
+    (peakGainPct >= 6.5 || (effectivePeakNet >= tier0NetTrigger && peakGainPct >= tier0MinPctForRupee)) &&
     ltp >= breakEvenWithBrokerage + slCushion
   ) {
     candidateStopLoss = Math.max(
@@ -78,36 +76,33 @@ export const computeTrailingStopLadder = ({
     );
   };
 
-  // Scale-invariant percentage OR rupee-profit ladder so high-premium contracts
-  // (e.g. ₹350-₹420 SENSEX options hitting +₹550 to +₹1,500 at +8%..+23%) lock profit smoothly
-  // without getting choked out below normal ATR volatility.
+  // Runner-friendly percentage OR rupee-profit ladder: guarantees net profit while
+  // giving winning options room to survive 8%–11% intraday pullbacks into +20%..+40%+ waves.
   if (netPeakPoints > 0) {
-    if (peakGainPct >= 45.0 || (effectivePeakNet >= 2800 && peakGainPct >= 12.0)) {
-      ratchet(0.88, 0.94);
-    } else if (peakGainPct >= 28.0 || (effectivePeakNet >= 1600 && peakGainPct >= 10.0)) {
-      ratchet(0.8, 0.92);
-    } else if (peakGainPct >= 18.0 || (effectivePeakNet >= 950 && peakGainPct >= 8.0)) {
-      ratchet(0.68, 0.9);
-    } else if (peakGainPct >= 12.0 || (effectivePeakNet >= 600 && peakGainPct >= 7.0)) {
-      ratchet(0.55, 0.89);
+    if (peakGainPct >= 40.0 || (effectivePeakNet >= 3000 && peakGainPct >= 18.0)) {
+      ratchet(0.82, 0.94);
+    } else if (peakGainPct >= 25.0 || (effectivePeakNet >= 1900 && peakGainPct >= 14.0)) {
+      ratchet(0.7, 0.92);
+    } else if (peakGainPct >= 16.0 || (effectivePeakNet >= 1100 && peakGainPct >= 11.0)) {
+      ratchet(0.6, 0.9);
     } else if (
-      peakGainPct >= 8.0 ||
-      (effectivePeakNet >= (isMicroDeployedOpt ? 180 : 380) && peakGainPct >= tier2MinPctForRupee)
+      peakGainPct >= 10.5 ||
+      (effectivePeakNet >= (isMicroDeployedOpt ? 220 : 550) && peakGainPct >= tier2MinPctForRupee)
     ) {
-      ratchet(0.42, 0.88);
+      ratchet(0.45, 0.89);
     }
   }
 
-  // Peak exhaustion tighten: when parameters signal top exhaustion at >=7.5% peak gain or >=₹350 net peak,
-  // lock trailing SL right beneath the peak so any rollover triggers immediate profit harvest.
+  // Peak exhaustion tighten: only engage after meaningful runner gain (>=14% or >=₹850 net)
+  // with realistic 3.5%–5.5% pullback room so minor wicks don't choke +20% waves early.
   if (
     isPeakExhaustion &&
     netPeakPoints > 0 &&
-    (peakGainPct >= 7.5 || effectivePeakNet >= (isMicroDeployedOpt ? 150 : 350))
+    (peakGainPct >= 14.0 || effectivePeakNet >= (isMicroDeployedOpt ? 260 : 850))
   ) {
-    const boundedPullbackPct = Math.max(1.8, Math.min(3.5, dynamicPeakPullbackPct));
+    const boundedPullbackPct = Math.max(3.5, Math.min(5.5, dynamicPeakPullbackPct));
     const tightBreathingRoom = 1 - boundedPullbackPct / 100;
-    ratchet(0.86, tightBreathingRoom);
+    ratchet(0.72, tightBreathingRoom);
   }
 
   return candidateStopLoss;

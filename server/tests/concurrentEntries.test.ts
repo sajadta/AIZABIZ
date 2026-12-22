@@ -7,6 +7,8 @@ import {
 import {
   PROFIT_POST_EXIT_COOLDOWN_MS,
   GLOBAL_POST_EXIT_COOLDOWN_MS,
+  SAME_UNDERLYING_DIRECTION_COOLDOWN_MS,
+  MAX_STRIKE_ENTRIES_TRENDING,
 } from '../services/bot/antiChurn';
 
 test('computeConcurrentSlots allocates multiple slots automatically based on capital and remaining capacity', () => {
@@ -64,8 +66,10 @@ test('computePerTradeCapitalBudget slices available cash evenly across concurren
   assert.equal(smallAccount, 3500, 'below 4800 keeps full small budget for 1 quality lot');
 });
 
-test('winning exit uses short 20s cooldown while loss exit keeps 3m cooldown', () => {
-  assert.equal(PROFIT_POST_EXIT_COOLDOWN_MS, 20_000);
+test('winning exit uses 2m cooldown while loss exit keeps 3m cooldown and caps strikes to 1 entry/day', () => {
+  assert.equal(PROFIT_POST_EXIT_COOLDOWN_MS, 120_000);
   assert.equal(GLOBAL_POST_EXIT_COOLDOWN_MS, 180_000);
+  assert.equal(SAME_UNDERLYING_DIRECTION_COOLDOWN_MS, 720_000);
+  assert.equal(MAX_STRIKE_ENTRIES_TRENDING, 1);
   assert.ok(PROFIT_POST_EXIT_COOLDOWN_MS < GLOBAL_POST_EXIT_COOLDOWN_MS);
 });

@@ -235,10 +235,10 @@ test('capitalTier raises STANDARD liquidity and delta floors to block thin MIDCP
   assert.ok(niftyTier.minOi >= 150000);
 });
 
-test('computeOptionStopLossPlan caps STANDARD max rupee loss at ₹480', () => {
+test('computeOptionStopLossPlan caps STANDARD max rupee loss at ₹390', () => {
   const plan = computeOptionStopLossPlan(104.95, 120, 12);
-  assert.equal(plan.maxAllowedRupeeLoss, 480);
-  assert.ok(plan.optionSlPoints * plan.qty <= 480.5);
+  assert.equal(plan.maxAllowedRupeeLoss, 390);
+  assert.ok(plan.optionSlPoints * plan.qty <= 390.5);
 });
 
 test('evaluateOptionExitRules triggers 3m stagnation time-stop cut on dead trades before full SL', () => {
@@ -332,4 +332,23 @@ test('scoreStrikeCandidate penalizes >80% capital concentration on accounts <= �
     strike: { strikePrice: 25600, optType: 'PE', lotSize: 65, delta: -0.5, gamma: 0.0012, theta: -8, oneLotCost: 6825 },
   });
   assert.ok(balanced.score > overConcentrated.score + 200);
+});
+
+test('trailingLadder gives Dec 21 SENSEX 83300 PE (+5.1% early spike) breathing room instead of choking at +₹0.53', () => {
+  const sl = computeTrailingStopLadder({
+    staticStopLossPrice: 429.15,
+    isMicroDeployedOpt: false,
+    avgOptionAtr: 8,
+    ltp: 455.0,
+    buyPrice: 447.15,
+    posNetPnL: 71,
+    peakNetProfit: 371,
+    peakGainPct: 5.11,
+    peakLtp: 470.0,
+    breakEvenWithBrokerage: 451.46,
+    minZeroLossPrice: 454.0,
+    isPeakExhaustion: true,
+    dynamicPeakPullbackPct: 2.5,
+  });
+  assert.equal(sl, 429.15, `expected runner to keep static SL 429.15 at +5.11% spike, got ${sl}`);
 });

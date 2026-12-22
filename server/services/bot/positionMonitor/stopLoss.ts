@@ -36,7 +36,7 @@ export function computeOptionStopLossPlan(
           120,
           Math.min(320, Math.round(Math.max(optionSlPoints * qty, deployedValue * 0.24))),
         )
-      : Math.max(380, Math.min(480, Math.round(optionSlPoints * qty)));
+      : Math.max(300, Math.min(390, Math.round(optionSlPoints * qty)));
 
   if (optionSlPoints * qty > dynamicMaxRupeeLossCap) {
     optionSlPoints = Number((dynamicMaxRupeeLossCap / qty).toFixed(2));
