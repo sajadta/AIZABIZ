@@ -15,7 +15,7 @@ const yahooCandles = (json: any): any[] => {
   const timestamps: number[] = resObj?.timestamp || [];
   const quote = resObj?.indicators?.quote?.[0] || {};
   const candles: any[] = [];
-  for (let i = timestamps.length - 1; i >= 0 && candles.length < 180; i--) {
+  for (let i = timestamps.length - 1; i >= 0 && candles.length < 240; i--) {
     const close = quote.close?.[i];
     if (typeof close !== 'number' || close <= 0) continue;
     const open = quote.open?.[i] ?? close;
@@ -69,9 +69,9 @@ export async function loadIntradayCandles(idx: CandleSource, token: string | nul
     }
   }
 
-  // Early in the session (or after hours) intraday returns too few candles for EMA21/EMA50,
-  // SuperTrend, RSI and MACD warmup, so prepend the previous session's 1-minute candles.
-  if (!cData?.data?.candles || cData.data.candles.length < 45) {
+  // Early in the session (or after hours) intraday returns too few candles for 30m HTF bars,
+  // EMA21/EMA50, SuperTrend, RSI and MACD warmup, so prepend the previous session's 1-minute candles.
+  if (!cData?.data?.candles || cData.data.candles.length < 120) {
     const fromDate = getIstDateOffsetString(-5);
     const histUrl = `https://api.upstox.com/v2/historical-candle/${encodeURIComponent(idx.key)}/1minute/${toDate}/${fromDate}`;
 
@@ -97,11 +97,11 @@ export async function loadIntradayCandles(idx: CandleSource, token: string | nul
               : Infinity;
           const priorWarmupCandles = histData.data.candles
             .filter((hc: any) => new Date(hc[0]).getTime() < oldestIntradayTs)
-            .slice(0, 90);
+            .slice(0, 180);
           const mergedCandles =
             existingIntraday.length > 0
               ? [...existingIntraday, ...priorWarmupCandles]
-              : histData.data.candles.slice(0, 180);
+              : histData.data.candles.slice(0, 240);
           cData = { status: 'success', data: { candles: mergedCandles } };
           intradayCandleCache[idx.key] = { timestamp: Date.now(), raw: mergedCandles };
         }

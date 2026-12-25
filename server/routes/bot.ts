@@ -40,17 +40,21 @@ app.post("/api/bot/config", requireTerminalAuth, (req, res) => {
   if (incoming.telegramBotToken === "••••••••" || incoming.telegramBotToken === undefined) {
     incoming.telegramBotToken = botConfig.telegramBotToken;
   }
-  if (incoming.enabled === true || incoming.dailyLossLocked === false) {
+  const wasDailyLocked = Boolean(botConfig.dailyLossLocked);
+  if (incoming.resetCircuitBreaker === true || (wasDailyLocked && incoming.dailyLossLocked === false)) {
     incoming.dailyLossLocked = false;
     incoming.circuitBreakerResetAt = Date.now();
+  } else if (incoming.dailyLossLocked === false) {
+    incoming.dailyLossLocked = false;
   }
+  delete incoming.resetCircuitBreaker;
   if (incoming.mode === "PAPER_TRADING" || incoming.mode === "UPSTOX_LIVE") {
     incoming.userExplicitlySelectedMode = true;
   }
   Object.assign(botConfig, incoming);
   botConfig.tradeMode = "OPTIONS_ONLY"; // Strictly trade in Options Only (Equity permanently excluded)
   botConfig.minConfidence = Math.max(0, Math.min(95, Number(botConfig.minConfidence ?? 0)));
-  botConfig.minOptionProfitAmount = Math.max(250, Number(botConfig.minOptionProfitAmount || 350));
+  botConfig.minOptionProfitAmount = Math.max(350, Number(botConfig.minOptionProfitAmount || 350));
   const nextCap = Number(botConfig.maxCapitalPerTrade ?? 0);
   botConfig.maxCapitalPerTrade = Number.isFinite(nextCap) && nextCap > 0 ? nextCap : 0;
   if (!botConfig.selectedIndexPriority) {
@@ -124,10 +128,13 @@ app.post("/api/bot/supervisor-apply-fix", requireTerminalAuth, (req: Request, re
   Object.assign(botConfig, {
     ...patchToApply,
     tradeMode: "OPTIONS_ONLY",
-    stopLossPercent: Number(patchToApply.stopLossPercent ?? 18.0),
+    stopLossPercent: Number(patchToApply.stopLossPercent ?? 12.0),
     trailingStopLoss: true,
-    minConfidence: Math.max(0, Math.min(95, Number(patchToApply.minConfidence ?? 0))),
-    minOptionProfitAmount: Math.max(250, Number(botConfig.minOptionProfitAmount || 350)),
+    minConfidence: Math.max(
+      0,
+      Math.min(95, Number(patchToApply.minConfidence ?? botConfig.minConfidence ?? 72)),
+    ),
+    minOptionProfitAmount: Math.max(350, Number(botConfig.minOptionProfitAmount || 350)),
   });
   savePostgresDb().catch(() => { /* ignore */ });
   botLogs.unshift({

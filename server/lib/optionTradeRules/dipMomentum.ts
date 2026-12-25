@@ -40,9 +40,9 @@ export function evaluateOptionDipMomentum(input: DipMomentumInput): boolean {
   const isNanoPrem = liveOptLtp < 6;
   const isLowPrem = liveOptLtp < 15;
   const isCompactPrem = liveOptLtp < 85;
-  const maxBaseMult = isNanoPrem ? 1.25 : isLowPrem ? 1.16 : isCompactPrem ? 1.12 : 1.06;
-  const maxUpperWick = isLowPrem ? 0.48 : isCompactPrem ? 0.42 : 0.35;
-  const maxSpikePct = isNanoPrem ? 12.0 : isLowPrem ? 10.5 : isCompactPrem ? 4.5 : 3.5;
+  const maxBaseMult = isNanoPrem ? 1.25 : isLowPrem ? 1.16 : isCompactPrem ? 1.06 : 1.04;
+  const maxUpperWick = isLowPrem ? 0.48 : isCompactPrem ? 0.38 : 0.32;
+  const maxSpikePct = isNanoPrem ? 12.0 : isLowPrem ? 10.5 : isCompactPrem ? 3.2 : 2.5;
 
   // Value dip-buy bounce near 3m low or short VWAP when underlying index trend confirms
   const isHealthyPullbackZone =

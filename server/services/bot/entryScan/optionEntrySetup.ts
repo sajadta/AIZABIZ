@@ -53,13 +53,13 @@ export function evaluateOptionEntrySetup(p: OptionEntrySetupParams): OptionEntry
 
   const isLowPremOpt = liveOptLtp > 0 && liveOptLtp < 15;
   const isCompactPremOpt = liveOptLtp >= 15 && liveOptLtp < 85;
-  const dynMaxSpikePct = isLowPremOpt ? 14.0 : isCompactPremOpt ? 7.0 : 4.0;
-  const dynMaxWick = isLowPremOpt ? 0.45 : isCompactPremOpt ? 0.42 : 0.28;
-  const dynMaxTurnWick = isLowPremOpt ? 0.45 : isCompactPremOpt ? 0.42 : 0.3;
-  const dynMaxCleanWick = isLowPremOpt ? 0.45 : isCompactPremOpt ? 0.38 : 0.25;
-  const dynMaxVwapMult = isLowPremOpt ? 1.1 : isCompactPremOpt ? 1.07 : 1.035;
-  const dynMaxBaseMult = isLowPremOpt ? 1.15 : isCompactPremOpt ? 1.12 : 1.045;
-  const dynMaxClosePos = isLowPremOpt ? 0.88 : isCompactPremOpt ? 0.86 : 0.82;
+  const dynMaxSpikePct = isLowPremOpt ? 14.0 : isCompactPremOpt ? 3.5 : 2.8;
+  const dynMaxWick = isLowPremOpt ? 0.45 : isCompactPremOpt ? 0.38 : 0.28;
+  const dynMaxTurnWick = isLowPremOpt ? 0.45 : isCompactPremOpt ? 0.38 : 0.3;
+  const dynMaxCleanWick = isLowPremOpt ? 0.45 : isCompactPremOpt ? 0.35 : 0.25;
+  const dynMaxVwapMult = isLowPremOpt ? 1.1 : isCompactPremOpt ? 1.045 : 1.025;
+  const dynMaxBaseMult = isLowPremOpt ? 1.15 : isCompactPremOpt ? 1.06 : 1.038;
+  const dynMaxClosePos = isLowPremOpt ? 0.88 : isCompactPremOpt ? 0.78 : 0.78;
 
   const optLowestBase = Math.min(optLow0, optLow1, optLow2);
   const isBottomDipBounce =
@@ -67,12 +67,14 @@ export function evaluateOptionEntrySetup(p: OptionEntrySetupParams): OptionEntry
     liveOptLtp >= optLowestBase &&
     liveOptLtp <= optLowestBase * dynMaxBaseMult &&
     liveOptLtp >= optOpen0 * 0.992 &&
+    liveOptLtp <= optShortVwap * dynMaxVwapMult &&
+    singleMinuteSpikePct <= dynMaxSpikePct &&
     optUpperWickRatio <= dynMaxWick;
 
   const isEarlyReversalTurn =
     isUnderlyingConfirming &&
     liveOptLtp >= optOpen0 * (isFlatRangeBar ? 1.0 : 1.001) &&
-    liveOptLtp <= optOpen0 * (isLowPremOpt ? 1.12 : isCompactPremOpt ? 1.07 : 1.035) &&
+    liveOptLtp <= optOpen0 * (isLowPremOpt ? 1.12 : isCompactPremOpt ? 1.035 : 1.025) &&
     liveOptLtp >= optShortVwap * 0.975 &&
     liveOptLtp <= optShortVwap * dynMaxVwapMult &&
     optUpperWickRatio <= dynMaxTurnWick;
@@ -107,8 +109,10 @@ export function evaluateOptionEntrySetup(p: OptionEntrySetupParams): OptionEntry
     isMorningOpeningWindow &&
     isUnderlyingConfirming &&
     liveOptLtp >= optLowestBase &&
-    liveOptLtp <= optLowestBase * (isLowPremOpt ? 1.15 : isCompactPremOpt ? 1.12 : 1.055) &&
-    optUpperWickRatio <= (isLowPremOpt ? 0.45 : isCompactPremOpt ? 0.42 : 0.32);
+    liveOptLtp <= optLowestBase * (isLowPremOpt ? 1.15 : isCompactPremOpt ? 1.06 : 1.038) &&
+    liveOptLtp <= optShortVwap * dynMaxVwapMult &&
+    singleMinuteSpikePct <= dynMaxSpikePct &&
+    optUpperWickRatio <= (isLowPremOpt ? 0.45 : isCompactPremOpt ? 0.38 : 0.32);
 
   return {
     isLowPremOpt,

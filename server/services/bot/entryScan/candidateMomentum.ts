@@ -6,6 +6,7 @@ import { evaluateOptionDipMomentum } from '../../../lib/optionTradeRules';
 import { isQuotesRateLimited, markQuotesRateLimited } from '../../marketData';
 import { STRIKE_LOCKOUT_MS, STRIKE_LOSS_LOCKOUT_MS } from '../antiChurn';
 import { evaluateOptionEntrySetup } from './optionEntrySetup';
+import { evaluateAntiChaseGuard } from './antiChaseGuard';
 
 export interface CandidateMomentumParams {
   token: string;
@@ -14,6 +15,7 @@ export interface CandidateMomentumParams {
   liveLtp: number;
   isBullish: boolean;
   isOptionSellingMode: boolean;
+  signal?: any;
 }
 
 export interface CandidateMomentumResult {
@@ -24,7 +26,7 @@ export interface CandidateMomentumResult {
 export async function evaluateCandidateMomentum(
   params: CandidateMomentumParams,
 ): Promise<CandidateMomentumResult> {
-  const { token, cand, enriched, liveLtp, isBullish, isOptionSellingMode } = params;
+  const { token, cand, enriched, liveLtp, isBullish, isOptionSellingMode, signal } = params;
 
   let liveOptLtp = Number(globalLiveQuotes[cand.instrumentKey]?.last_price || cand.ltp);
   try {
@@ -210,6 +212,11 @@ export async function evaluateCandidateMomentum(
         }
       } else {
         // STRICT ANTI-CHASE & ANTI-LOWER-HIGH ENTRY: Never bypass spike/wick limits just because 1m green tick fired!
+        // Reject options that already surged vertically off their 3m low (e.g. Dec 22 NIFTY +15%–22%, SENSEX +5.5%–6.4% top chases).
+        const baseSurgePct =
+          optLowestBase > 0 ? ((liveOptLtp - optLowestBase) / optLowestBase) * 100 : 0;
+        const maxBaseSurgePct = liveOptLtp < 15 ? 18.0 : liveOptLtp < 85 ? 10.0 : 5.5;
+        const isExtendedVerticalSurge = baseSurgePct >= maxBaseSurgePct;
         // Also reject weak lower-high bounces on normal options (>=₹85) still sitting under a heavy rejection wick.
         const isLowerHighRejectionTrap =
           liveOptLtp >= 85 &&
@@ -217,25 +224,32 @@ export async function evaluateCandidateMomentum(
           liveOptLtp < recentOpt3mHigh * 0.985 &&
           optUpperWickRatio > 0.25 &&
           liveOptLtp < optHigh1;
-        const baseOk = setup.baseOk && !isLowerHighRejectionTrap;
-        candMomentumOk = isLowerHighRejectionTrap
-          ? false
-          : evaluateOptionDipMomentum({
-              liveOptLtp,
-              chainSnapshotLtp,
-              optLowestBase,
-              optOpen0,
-              optShortVwap,
-              optUpperWickRatio,
-              singleMinuteSpikePct,
-              isUnderlyingConfirming: isUnderlying1mConfirmingNow,
-              isBaseMomentumOk: baseOk,
-            });
+        const baseOk = setup.baseOk && !isLowerHighRejectionTrap && !isExtendedVerticalSurge;
+        candMomentumOk =
+          isLowerHighRejectionTrap || isExtendedVerticalSurge
+            ? false
+            : evaluateOptionDipMomentum({
+                liveOptLtp,
+                chainSnapshotLtp,
+                optLowestBase,
+                optOpen0,
+                optShortVwap,
+                optUpperWickRatio,
+                singleMinuteSpikePct,
+                isUnderlyingConfirming: isUnderlying1mConfirmingNow,
+                isBaseMomentumOk: baseOk,
+              });
       }
     } else if (optRawCandles.length === 1) {
       const c0 = optRawCandles[0];
       const optOpen0 = Number(c0[1] || liveOptLtp);
-      if (isOptionSellingMode ? liveOptLtp <= optOpen0 * 1.005 : liveOptLtp >= optOpen0 * 0.985) {
+      const singleSpikePct = optOpen0 > 0 ? ((liveOptLtp - optOpen0) / optOpen0) * 100 : 0;
+      const maxOneBarSpike = liveOptLtp < 15 ? 10.5 : liveOptLtp < 85 ? 3.2 : 2.2;
+      if (
+        isOptionSellingMode
+          ? liveOptLtp <= optOpen0 * 1.005
+          : liveOptLtp >= optOpen0 * 0.985 && singleSpikePct <= maxOneBarSpike
+      ) {
         candMomentumOk = true;
       }
     } else if (optRawCandles.length === 0) {
@@ -244,8 +258,32 @@ export async function evaluateCandidateMomentum(
       const isUnderlying1mConfirmingNow = isBullish
         ? liveLtp >= idxLastCandle.open * 0.9997
         : liveLtp <= idxLastCandle.open * 1.0003;
-      if (isUnderlying1mConfirmingNow && liveOptLtp >= chainSnapshotLtp * 0.98) {
+      const maxBlindJumpMult = liveOptLtp < 15 ? 1.12 : liveOptLtp < 85 ? 1.04 : 1.025;
+      if (
+        isUnderlying1mConfirmingNow &&
+        liveOptLtp >= chainSnapshotLtp * 0.98 &&
+        (isOptionSellingMode || liveOptLtp <= chainSnapshotLtp * maxBlindJumpMult)
+      ) {
         candMomentumOk = true;
+      }
+    }
+
+    // Unified Anti-Chase Guard (applies across 0, 1, and 2+ candle paths for option buyers):
+    if (!isOptionSellingMode && candMomentumOk) {
+      const antiChase = evaluateAntiChaseGuard({
+        liveOptLtp,
+        chainSnapshotLtp,
+        optRawCandles,
+        underlyingCandles: enriched,
+        underlyingLiveLtp: liveLtp,
+        isBullish,
+        underlyingRsi: Number(signal?.indicators?.rsi?.value || 0) || undefined,
+        underlyingAtr: Number(signal?.institutionalQuantAnalysis?.atr14 || 0) || undefined,
+        rvol: Number(signal?.indicators?.rvol || 1),
+      });
+      if (antiChase.blocked) {
+        candMomentumOk = false;
+        cand.antiChaseReason = antiChase.reason;
       }
     }
   } catch (optCandleErr) {

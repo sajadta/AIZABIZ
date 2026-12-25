@@ -47,7 +47,7 @@ export const Header: React.FC<HeaderProps> = ({
   cumulativeProfit,
   isWsConnected: _isWsConnected,
   onOpenAlerts,
-  virtualCapital = 10000,
+  virtualCapital = 100000,
   onResetPaperAccount,
   botEnabled = false,
   onToggleBot,

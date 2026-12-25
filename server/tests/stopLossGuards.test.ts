@@ -36,3 +36,14 @@ test('canEnterTradeAfterExit blocks revenge trading within 3-minute cooldown', (
   // 3 minutes and 1 second later -> allowed
   assert.equal(canEnterTradeAfterExit(exitTime, exitTime + 181000), true);
 });
+
+test('computeOptionStopLossPlan keeps ₹390 cap on small accounts and scales at 1.8% above ₹30k', async () => {
+  const { computeOptionStopLossPlan } = await import('../services/bot/positionMonitor/stopLoss');
+  const smallAcc = computeOptionStopLossPlan(100, 65, 12, 10000);
+  assert.equal(smallAcc.maxAllowedRupeeLoss, 390);
+
+  const largeAcc = computeOptionStopLossPlan(100, 260, 16, 150000);
+  assert.equal(largeAcc.maxAllowedRupeeLoss, 2700, '₹1.5L account should allow 1.8% = ₹2,700 risk');
+  assert.ok(largeAcc.staticStopLossPrice < 90, '4-lot position should keep realistic SL room');
+});
+

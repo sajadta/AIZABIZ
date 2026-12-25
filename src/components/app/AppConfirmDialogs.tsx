@@ -31,8 +31,8 @@ export const AppConfirmDialogs: React.FC<ConfirmDialogsProps> = ({
           </h3>
           <p className="text-xs text-slate-300 leading-relaxed">
             {language === 'ml'
-              ? 'നിലവിലെ പേപ്പർ ബാലൻസ് ₹10,000 ആയി റീസെറ്റ് ചെയ്യും. പഴയ ട്രേഡ് ഹിസ്റ്ററി ക്ലിയർ ചെയ്യില്ല — എല്ലായ്പ്പോഴും സുരക്ഷിതമായി സേവ് ചെയ്തിരിക്കും.'
-              : 'This resets your paper balance to ₹10,000. Saved trade history is permanent and will NOT be cleared.'}
+              ? 'നിലവിലെ പേപ്പർ ബാലൻസ് ₹1,00,000 ആയി റീസെറ്റ് ചെയ്യും. പഴയ ട്രേഡ് ഹിസ്റ്ററി ക്ലിയർ ചെയ്യില്ല — എല്ലായ്പ്പോഴും സുരക്ഷിതമായി സേവ് ചെയ്തിരിക്കും.'
+              : 'This resets your paper balance to ₹1,00,000. Saved trade history is permanent and will NOT be cleared.'}
           </p>
           <div className="flex items-center justify-end gap-2 pt-1">
             <button
@@ -47,7 +47,7 @@ export const AppConfirmDialogs: React.FC<ConfirmDialogsProps> = ({
               onClick={confirmResetPaperAccount}
               className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-black transition"
             >
-              {language === 'ml' ? 'റീസെറ്റ് ചെയ്യുക' : 'Reset to ₹10,000'}
+              {language === 'ml' ? 'റീസെറ്റ് ചെയ്യുക' : 'Reset to ₹1,00,000'}
             </button>
           </div>
         </div>

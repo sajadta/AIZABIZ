@@ -128,12 +128,22 @@ export async function sizeOptionEntry(
   let affordableLots = isOptionSellingEntry
     ? liveEntryMaxLots
     : Math.max(lotCalc.affordableLots, liveEntryMaxLots, 1);
-  if (remainingConcurrentSlots >= 2) {
+  if (remainingConcurrentSlots >= 2 || (!isOptionSellingEntry && effectiveCapital <= 25000)) {
     affordableLots = 1;
-  } else if (effectiveCapital > 30000 && (botConfig as any).maxConcurrentTrades === 1) {
-    affordableLots = Math.min(affordableLots, 2);
-  } else if (effectiveCapital <= 6500) {
-    affordableLots = Math.min(affordableLots, 3);
+  } else if (effectiveCapital > 25000) {
+    // Scale lots proportionally as account capital grows (e.g. ₹50k -> 2, ₹1L -> 4, ₹2L -> 8, max 10),
+    // AND cap lots so total notional always keeps >= 7.5% SL breathing room inside the 1.8% risk cap.
+    const capitalScaledMaxLots = Math.min(10, Math.max(2, Math.floor(effectiveCapital / 25000)));
+    const accountRiskCap =
+      effectiveCapital > 30000
+        ? Math.max(390, Math.min(18000, Math.round(effectiveCapital * 0.018)))
+        : 390;
+    const oneLotNotional = optionPrice * lotSize;
+    const maxLotsForHealthySl =
+      !isOptionSellingEntry && oneLotNotional > 0
+        ? Math.max(1, Math.floor(accountRiskCap / (oneLotNotional * 0.075)))
+        : capitalScaledMaxLots;
+    affordableLots = Math.min(affordableLots, capitalScaledMaxLots, maxLotsForHealthySl);
   } else {
     affordableLots = Math.min(affordableLots, 2);
   }

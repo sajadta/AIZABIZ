@@ -19,8 +19,10 @@ test('computeTrailingStopLadder keeps the static stop while the trade is flat', 
   assert.equal(computeTrailingStopLadder(base), 90);
 });
 
-test('computeTrailingStopLadder locks breakeven after a small gain', () => {
-  const sl = computeTrailingStopLadder({ ...base, peakGainPct: 9, posNetPnL: 80 });
+test('computeTrailingStopLadder locks breakeven after reaching the Tier-0 threshold', () => {
+  const breathing = computeTrailingStopLadder({ ...base, peakGainPct: 9, posNetPnL: 80 });
+  assert.equal(breathing, 90, 'should keep static stop below +10% / +₹500 so early pullbacks do not choke rallies');
+  const sl = computeTrailingStopLadder({ ...base, peakGainPct: 10.2, ltp: 110.2, peakLtp: 110.2, posNetPnL: 510 });
   assert.ok(sl >= 100.4, `expected breakeven lock, got ${sl}`);
 });
 
@@ -95,3 +97,140 @@ test('computeTrailingStopLadder uses rupee peakNetProfit to ratchet high-premium
   );
 });
 
+test('computeTrailingStopLadder lifts stop to entry buyPrice only after +6.5% & +₹350 net peak (lets early rallies breathe)', () => {
+  // Dec 23 NIFTY 25400 PE replay: buy=145.95, peak=152.50 (+4.49%, peakNet=+₹333) — stays at static SL to breathe
+  const niftyEarly = computeTrailingStopLadder({
+    staticStopLossPrice: 128.44,
+    isMicroDeployedOpt: false,
+    avgOptionAtr: 2.5,
+    ltp: 151.0,
+    buyPrice: 145.95,
+    posNetPnL: 240,
+    peakNetProfit: 333,
+    peakGainPct: 4.49,
+    peakLtp: 152.5,
+    breakEvenWithBrokerage: 147.3,
+    minZeroLossPrice: 148.5,
+  });
+  assert.equal(niftyEarly, 128.44, 'NIFTY 25400 PE should keep static SL below +6.5%/+₹350');
+
+  // Dec 22 SENSEX 82700 PE replay: buy=399.80, peak=417.05 (+4.31%, peakNet=+₹262) — stays at static SL to breathe
+  const sensexEarly = computeTrailingStopLadder({
+    staticStopLossPrice: 351.82,
+    isMicroDeployedOpt: false,
+    avgOptionAtr: 6.0,
+    ltp: 410.0,
+    buyPrice: 399.8,
+    posNetPnL: 120,
+    peakNetProfit: 262,
+    peakGainPct: 4.31,
+    peakLtp: 417.05,
+    breakEvenWithBrokerage: 404.1,
+    minZeroLossPrice: 408.0,
+  });
+  assert.equal(sensexEarly, 351.82, 'SENSEX 82700 PE should keep static SL below +6.5%/+₹350');
+
+  // Once it reaches +6.8% & +₹380 net, soft cost floor lifts SL to entry buyPrice
+  const niftyCostFloor = computeTrailingStopLadder({
+    staticStopLossPrice: 128.44,
+    isMicroDeployedOpt: false,
+    avgOptionAtr: 2.5,
+    ltp: 154.5,
+    buyPrice: 145.95,
+    posNetPnL: 340,
+    peakNetProfit: 380,
+    peakGainPct: 6.8,
+    peakLtp: 155.88,
+    breakEvenWithBrokerage: 147.3,
+    minZeroLossPrice: 148.5,
+  });
+  assert.equal(niftyCostFloor, 145.95, 'NIFTY 25400 PE should lock soft cost floor at entry buyPrice after +6.8%/+₹380');
+});
+
+test('computeTrailingStopLadder avoids premature Tier-0 breakeven+brokerage choke before +10.0% / +₹500', () => {
+  // Dec 23 NIFTY 25550 CE replay: buy=107.50, peak=113.80 (+5.86%, peakNet=+₹322), breakeven+brok=108.86
+  const early = computeTrailingStopLadder({
+    staticStopLossPrice: 94.6,
+    isMicroDeployedOpt: false,
+    avgOptionAtr: 2.0,
+    ltp: 112.0,
+    buyPrice: 107.5,
+    posNetPnL: 205,
+    peakNetProfit: 322,
+    peakGainPct: 5.86,
+    peakLtp: 113.8,
+    breakEvenWithBrokerage: 108.86,
+    minZeroLossPrice: 109.5,
+  });
+  assert.equal(early, 94.6, 'should hold static SL (94.60) below +6.5% / +₹350');
+
+  // At +7.2% / +₹390 net, holds entry cost floor instead of choking at breakeven+brokerage
+  const costFloor = computeTrailingStopLadder({
+    staticStopLossPrice: 94.6,
+    isMicroDeployedOpt: false,
+    avgOptionAtr: 2.0,
+    ltp: 114.2,
+    buyPrice: 107.5,
+    posNetPnL: 340,
+    peakNetProfit: 390,
+    peakGainPct: 7.2,
+    peakLtp: 115.24,
+    breakEvenWithBrokerage: 108.86,
+    minZeroLossPrice: 109.5,
+  });
+  assert.equal(costFloor, 107.5, 'should hold entry cost floor (107.50) instead of choking at 108.86');
+
+  // Once it reaches +10.2% / +₹520 net, Tier-0/1 breakeven+brokerage lock engages cleanly
+  const locked = computeTrailingStopLadder({
+    staticStopLossPrice: 94.6,
+    isMicroDeployedOpt: false,
+    avgOptionAtr: 2.0,
+    ltp: 118.2,
+    buyPrice: 107.5,
+    posNetPnL: 495,
+    peakNetProfit: 520,
+    peakGainPct: 10.2,
+    peakLtp: 118.5,
+    breakEvenWithBrokerage: 108.86,
+    minZeroLossPrice: 109.5,
+  });
+  assert.ok(locked >= 109.5, `expected Tier-0/1 lock >= 109.50 at +10.2%, got ${locked}`);
+});
+
+test('computeTrailingStopLadder protects Dec 24 MIDCPNIFTY 14275 PE (+0.91R peak) at entry cost without choking BANKNIFTY 63300 PE (+6.3%)', () => {
+  // Dec 24 MIDCPNIFTY 14275 PE: buy=98.60, peak=103.60 (+5.07%, peakNet=+₹1,641.68), maxAllowedRupeeLoss=1800
+  const midcapSl = computeTrailingStopLadder({
+    staticStopLossPrice: 93.7,
+    isMicroDeployedOpt: false,
+    avgOptionAtr: 2.0,
+    ltp: 102.0,
+    buyPrice: 98.6,
+    posNetPnL: 1070,
+    peakNetProfit: 1641.68,
+    peakGainPct: 5.07,
+    peakLtp: 103.6,
+    breakEvenWithBrokerage: 99.02,
+    minZeroLossPrice: 99.3,
+    maxAllowedRupeeLoss: 1800,
+  });
+  assert.equal(midcapSl, 98.6, 'near-1R winner must lift SL to entry cost floor (₹98.60) instead of reversing to -₹1,808');
+
+  // Dec 24 BANKNIFTY 63300 PE: buy=489.30, peak=520.10 (+6.30%, peakNet=+₹2,591.58), maxAllowedRupeeLoss=1800
+  const bankniftySl = computeTrailingStopLadder({
+    staticStopLossPrice: 469.3,
+    isMicroDeployedOpt: false,
+    avgOptionAtr: 10.0,
+    ltp: 517.15,
+    buyPrice: 489.3,
+    posNetPnL: 2327,
+    peakNetProfit: 2591.58,
+    peakGainPct: 6.3,
+    peakLtp: 520.1,
+    breakEvenWithBrokerage: 491.29,
+    minZeroLossPrice: 492.0,
+    isPeakExhaustion: true,
+    dynamicPeakPullbackPct: 2.5,
+    maxAllowedRupeeLoss: 1800,
+  });
+  assert.equal(bankniftySl, 491.29, 'BANKNIFTY +6.3% (1.44R) must lock breakeven+brok (491.29) instead of premature 72% choke at 512.04');
+});

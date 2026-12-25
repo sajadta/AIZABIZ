@@ -155,8 +155,8 @@ export function sanitizeLoadedState() {
   if (!Number.isFinite(Number(botConfig.stopLossPercent)) || Number(botConfig.stopLossPercent) <= 0) {
     botConfig.stopLossPercent = 12.0;
   }
-  botConfig.minConfidence = Math.max(0, Math.min(95, Number(botConfig.minConfidence ?? 0)));
-  botConfig.minOptionProfitAmount = Math.max(250, Number(botConfig.minOptionProfitAmount || 350));
+  botConfig.minConfidence = Math.max(0, Math.min(95, Number(botConfig.minConfidence ?? 72)));
+  botConfig.minOptionProfitAmount = Math.max(350, Number(botConfig.minOptionProfitAmount || 350));
   enforceOptionsOnlyConfig(botConfig);
   if (botConfig.dailyLossLocked) {
     const lockedAtMs = Number((botConfig as any).circuitBreakerLockedAt || 0);

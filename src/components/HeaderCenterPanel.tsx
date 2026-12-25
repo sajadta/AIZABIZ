@@ -53,7 +53,7 @@ export const HeaderCenterPanel: React.FC<HeaderCenterPanelProps> = ({
         }`}
       >
         <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-        <span>{language === 'ml' ? 'പേപ്പർ (₹10,000)' : 'Paper (₹10,000)'}</span>
+        <span>{language === 'ml' ? 'പേപ്പർ (₹1,00,000)' : 'Paper (₹1,00,000)'}</span>
       </button>
       <button
         id="btn-mode-live"
@@ -143,7 +143,7 @@ export const HeaderCenterPanel: React.FC<HeaderCenterPanelProps> = ({
                   maximumFractionDigits: 2,
                 })
               : '0.00'
-            : Number(virtualCapital ?? 10000).toLocaleString('en-IN', {
+            : Number(virtualCapital ?? 100000).toLocaleString('en-IN', {
                 minimumFractionDigits: 2,
                 maximumFractionDigits: 2,
               })}

@@ -17,6 +17,7 @@ export interface ApplyTrendVetoParams {
   rvol: number;
   tf5m: 'BULLISH' | 'NEUTRAL' | 'BEARISH';
   tf15m: 'BULLISH' | 'NEUTRAL' | 'BEARISH';
+  tf30m?: 'BULLISH' | 'NEUTRAL' | 'BEARISH';
   corpScore: number;
   bullishPoints: number;
   bearishPoints: number;
@@ -49,6 +50,7 @@ export function applyTrendVeto(p: ApplyTrendVetoParams): ApplyTrendVetoResult {
     rvol,
     tf5m,
     tf15m,
+    tf30m = 'NEUTRAL',
     corpScore,
     optionMetrics,
   } = p;
@@ -63,16 +65,19 @@ export function applyTrendVeto(p: ApplyTrendVetoParams): ApplyTrendVetoResult {
   const isStrongTechUptrend =
     tf15m === 'BULLISH' &&
     tf5m === 'BULLISH' &&
+    tf30m !== 'BEARISH' &&
     readings.supertrend.signal === 'BUY' &&
     currentLtp > effectiveTrendVwap;
   const isStrongTechDowntrend =
     tf15m === 'BEARISH' &&
     tf5m === 'BEARISH' &&
+    tf30m !== 'BULLISH' &&
     readings.supertrend.signal === 'SELL' &&
     currentLtp < effectiveTrendVwap;
 
   const isCorporateMtfBullBlocked =
     tf15m === 'BEARISH' ||
+    tf30m === 'BEARISH' ||
     corpScore <= -45 ||
     (corpScore <= -25 && !isStrongTechUptrend) ||
     (currentLtp < effectiveTrendVwap * 0.9992 &&
@@ -81,6 +86,7 @@ export function applyTrendVeto(p: ApplyTrendVetoParams): ApplyTrendVetoResult {
 
   const isCorporateMtfBearBlocked =
     tf15m === 'BULLISH' ||
+    tf30m === 'BULLISH' ||
     corpScore >= 45 ||
     (corpScore >= 25 && !isStrongTechDowntrend) ||
     (currentLtp > effectiveTrendVwap * 1.0008 &&

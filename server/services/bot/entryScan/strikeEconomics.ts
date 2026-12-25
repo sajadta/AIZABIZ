@@ -88,7 +88,7 @@ export function evaluateStrikeEconomics(params: StrikeEconomicsParams): StrikeEc
   const rowGammaGainPts =
     0.5 * Math.abs(gamma) * Math.pow(Math.min(rowRunwayPts, rowUnderlyingAtr * 3), 2);
   const rowExpGainPts = Math.max(ltp * 0.25, rowRunwayPts * absDelta + rowGammaGainPts);
-  const baseMult = ltp <= 14 ? 1.65 : ltp <= 65 ? 1.45 : ltp <= 120 ? 1.35 : 1.28;
+  const baseMult = 1.28;
   const targetMult = Math.max(baseMult, (ltp + rowExpGainPts) / (ltp || 1));
   const strikeCharges = calculateTradeCharges(
     ltp,

@@ -6,6 +6,7 @@ import { buildIndicatorReadings } from './signals/readings';
 import { buildTargetForecast, computeBoundedRunwayPoints } from './signals/targetForecast';
 export { computeBoundedRunwayPoints };
 import { runConfluenceEngine } from './signals/confluenceEngine';
+import { passesHigherTimeframeFilter } from './signals/mtfTrend';
 import { buildOptionPremiumPlan } from './signals/optionPremiumPlan';
 import { decideSignalDirection } from './signals/signalDecision';
 import { resolveOptionContract } from './signals/optionContract';
@@ -88,6 +89,7 @@ export function analyzeTradingSignals(
     rvol,
     tf5m,
     tf15m,
+    tf30m,
     detectedPatternEn,
     detectedPatternMl,
     chartStructureEn,
@@ -240,11 +242,15 @@ export function analyzeTradingSignals(
     candlestickPattern: detectedPatternEn,
     candlestickPatternMalayalam: detectedPatternMl,
     mtfConfirmation: {
-      status:
-        (isBullish && tf5m === 'BULLISH' && tf15m !== 'BEARISH') ||
-        (!isBullish && tf5m === 'BEARISH' && tf15m !== 'BULLISH'),
+      status: passesHigherTimeframeFilter({
+        signalType,
+        timeframe5m: tf5m,
+        timeframe15m: tf15m,
+        timeframe30m: tf30m,
+      }),
       timeframe5m: tf5m,
       timeframe15m: tf15m,
+      timeframe30m: tf30m,
     },
     institutionalQuantAnalysis: {
       chartStructurePattern: chartStructureEn,

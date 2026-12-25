@@ -212,10 +212,19 @@ test('evaluateOptionExitRules activates 0-DTE 8-min stagnation shield only on th
   });
   assert.equal(farExpiryRes.shouldSell, false);
 
-  // If held >18m, regular Theta stagnation shield triggers regardless of expiry date
+  // On non-0DTE / morning sessions, keep holding past 18m while the 1m trend remains intact
+  const intactHoldRes = evaluateOptionExitRules({
+    ...baseExitParams,
+    openedMs: Date.now() - 19 * 60 * 1000,
+    pos: { symbol: 'NIFTY 25000 CE', buyPrice: 100, quantity: 65, expiryDate: '2099-12-31' },
+  });
+  assert.equal(intactHoldRes.shouldSell, false);
+
+  // Once the 1m trend weakens after >18m stagnation, lock profit before theta decay
   const regularThetaRes = evaluateOptionExitRules({
     ...baseExitParams,
     openedMs: Date.now() - 19 * 60 * 1000,
+    isOption1mTrendIntact: false,
     pos: { symbol: 'NIFTY 25000 CE', buyPrice: 100, quantity: 65, expiryDate: todayIst },
   });
   assert.equal(regularThetaRes.shouldSell, true);

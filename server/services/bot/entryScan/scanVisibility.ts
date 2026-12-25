@@ -53,7 +53,8 @@ export function buildMarketScanStatusLog(input: ScanSummaryInput): string | null
     if (r?.statusTextEn?.startsWith('Insufficient Funds') && req > 0) {
       return `${r.symbol}: Cap Shortfall (₹${req.toLocaleString('en-IN')})`;
     }
-    return `${r.symbol}: ${r.signalType || 'HOLD'} (${r.trend15m || 'NEUTRAL'})`;
+    const htf = r.trend30m ? `${r.trend15m || 'NEUTRAL'}/30m:${r.trend30m}` : r.trend15m || 'NEUTRAL';
+    return `${r.symbol}: ${r.signalType || 'HOLD'} (${htf})`;
   });
 
   const cooldownNote = input.isInPostExitCooldown ? ' | Post-Exit Cooldown Active' : '';

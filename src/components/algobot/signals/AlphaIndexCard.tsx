@@ -44,6 +44,7 @@ export const AlphaIndexCard: React.FC<AlphaIndexCardProps> = ({
   const ltp = matrixItem?.spotLtp || matchingQuote?.ltp || 0;
   const ltpDisplay = ltp > 0 ? `₹${ltp.toLocaleString('en-IN')}` : '--';
   const trend15 = matrixItem?.trend15m || matchingSig?.mtfConfirmation?.timeframe15m || 'NEUTRAL';
+  const trend30 = matrixItem?.trend30m || matchingSig?.mtfConfirmation?.timeframe30m || 'NEUTRAL';
   const signalType = matrixItem?.signalType || matchingSig?.signalType || 'HOLD';
   const isHold = signalType === 'HOLD';
   const isCall = signalType === 'BUY';
@@ -101,21 +102,36 @@ export const AlphaIndexCard: React.FC<AlphaIndexCardProps> = ({
           </span>
         )}
       </div>
-      <div className="flex items-baseline justify-between py-1 border-b border-slate-800/30">
+      <div className="flex items-center justify-between gap-1.5 py-1 border-b border-slate-800/30 flex-wrap">
         <span className="text-slate-100 font-mono text-[12px] font-black tracking-tighter">
           {ltpDisplay}
         </span>
-        <span
-          className={`text-[9px] font-black px-2 py-0.5 rounded-md ${
-            trend15 === 'BULLISH'
-              ? 'text-emerald-400 bg-emerald-500/10'
-              : trend15 === 'BEARISH'
-                ? 'text-rose-400 bg-rose-500/10'
-                : 'text-amber-400 bg-amber-500/10'
-          }`}
-        >
-          {trend15}
-        </span>
+        <div className="flex items-center gap-1">
+          <span
+            title="15m Trend"
+            className={`text-[8px] font-black px-1.5 py-0.5 rounded-md ${
+              trend15 === 'BULLISH'
+                ? 'text-emerald-400 bg-emerald-500/10'
+                : trend15 === 'BEARISH'
+                  ? 'text-rose-400 bg-rose-500/10'
+                  : 'text-amber-400 bg-amber-500/10'
+            }`}
+          >
+            15m {trend15 === 'BULLISH' ? '▲' : trend15 === 'BEARISH' ? '▼' : '•'}
+          </span>
+          <span
+            title="30m HTF Trend"
+            className={`text-[8px] font-black px-1.5 py-0.5 rounded-md ${
+              trend30 === 'BULLISH'
+                ? 'text-emerald-300 bg-emerald-500/15 border border-emerald-500/25'
+                : trend30 === 'BEARISH'
+                  ? 'text-rose-300 bg-rose-500/15 border border-rose-500/25'
+                  : 'text-slate-400 bg-slate-800/70'
+            }`}
+          >
+            30m {trend30 === 'BULLISH' ? '▲' : trend30 === 'BEARISH' ? '▼' : '•'}
+          </span>
+        </div>
       </div>
       {/* Best Option Strike & Profit Potential (Flat Hairline Separator) */}
       <div

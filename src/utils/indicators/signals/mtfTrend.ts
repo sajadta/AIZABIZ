@@ -102,3 +102,43 @@ export function buildMtfTrend(
   }
   return 'NEUTRAL';
 }
+
+export interface HigherTimeframeFilterInput {
+  signalType: 'BUY' | 'SELL' | 'HOLD';
+  timeframe5m?: MtfTrend;
+  timeframe15m?: MtfTrend;
+  timeframe30m?: MtfTrend;
+}
+
+/**
+ * Strict 15m / 30m higher-timeframe trend alignment gate.
+ * - Rejects any entry opposing the 15m or 30m trend (never fights HTF structure).
+ * - Requires full 15m + 30m alignment whenever 30m shows a clear directional trend.
+ * - During early-session warmup or transition when 30m is NEUTRAL, requires 5m + 15m alignment.
+ */
+export function passesHigherTimeframeFilter(input: HigherTimeframeFilterInput): boolean {
+  const {
+    signalType,
+    timeframe5m = 'NEUTRAL',
+    timeframe15m = 'NEUTRAL',
+    timeframe30m = 'NEUTRAL',
+  } = input;
+  if (signalType !== 'BUY' && signalType !== 'SELL') return false;
+
+  const expected: MtfTrend = signalType === 'BUY' ? 'BULLISH' : 'BEARISH';
+  const opposing: MtfTrend = signalType === 'BUY' ? 'BEARISH' : 'BULLISH';
+
+  if (timeframe15m === opposing || timeframe30m === opposing) {
+    return false;
+  }
+
+  if (timeframe15m === expected && timeframe30m === expected) {
+    return true;
+  }
+
+  if (timeframe30m === 'NEUTRAL' && timeframe5m === expected && timeframe15m === expected) {
+    return true;
+  }
+
+  return false;
+}

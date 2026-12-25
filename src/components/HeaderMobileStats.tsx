@@ -106,7 +106,7 @@ export const HeaderMobileStats: React.FC<HeaderMobileStatsProps> = ({
                       maximumFractionDigits: 2,
                     })
                   : '0.00'
-                : Number(virtualCapital ?? 10000).toLocaleString('en-IN', {
+                : Number(virtualCapital ?? 100000).toLocaleString('en-IN', {
                     minimumFractionDigits: 2,
                     maximumFractionDigits: 2,
                   })}

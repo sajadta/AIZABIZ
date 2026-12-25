@@ -1,13 +1,10 @@
 // Strike selection for one index: option-chain fetch, capital-tier filtering,
 // candidate scoring and live 1-minute momentum verification.
 import { botSignals, optionContractCache, optionChainCache } from '../../../state';
-import {} from '../../../../src/utils/indicators';
 import { resilientFetchJson } from '../../../lib/http';
 import { lotSizeCache } from '../../../lib/instruments';
-import {} from '../../../lib/optionTradeRules';
 import { getTodayIstDateString } from '../../../lib/upstoxHistory';
 import { evaluateChainCandidates } from './chainCandidates';
-import {} from '../antiChurn';
 
 export interface StrikeSelectionParams {
   token: string;

@@ -252,7 +252,7 @@ export const useTradingActions = ({
       const res = await apiFetch('/api/paper/reset', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ initialCapital: 10000 }),
+        body: JSON.stringify({ initialCapital: 100000 }),
       });
       if (!res.ok) return;
 
@@ -269,8 +269,8 @@ export const useTradingActions = ({
         titleMl: language === 'ml' ? 'പേപ്പർ അക്കൗണ്ട് റീസെറ്റ് ചെയ്തു' : 'Paper Account Reset',
         subtitleMl:
           language === 'ml'
-            ? 'പഴയ ട്രേഡ് ഹിസ്റ്ററി സുരക്ഷിതമായി നിലനിർത്തി ബാലൻസ് ₹10,000 ആയി റീസെറ്റ് ചെയ്തു.'
-            : 'Balance reset to ₹10,000 while keeping all saved trade history permanently.',
+            ? 'പഴയ ട്രേഡ് ഹിസ്റ്ററി സുരക്ഷിതമായി നിലനിർത്തി ബാലൻസ് ₹1,00,000 ആയി റീസെറ്റ് ചെയ്തു.'
+            : 'Balance reset to ₹1,00,000 while keeping all saved trade history permanently.',
         colorTheme: 'EMERALD_HIGH',
       });
     } catch (e) {

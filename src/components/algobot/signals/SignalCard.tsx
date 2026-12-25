@@ -55,6 +55,9 @@ export const SignalCard: React.FC<SignalCardProps> = ({ sig, language, t, onExec
               <Layers className="w-2.5 h-2.5" />
               <span>
                 5m: {sig.mtfConfirmation.timeframe5m} | 15m: {sig.mtfConfirmation.timeframe15m}
+                {sig.mtfConfirmation.timeframe30m
+                  ? ` | 30m: ${sig.mtfConfirmation.timeframe30m}`
+                  : ''}
               </span>
             </span>
           )}

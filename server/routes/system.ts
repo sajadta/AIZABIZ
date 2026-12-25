@@ -182,8 +182,8 @@ app.get('/api/history', requireTerminalAuth, async (req, res) => {
 
 const handlePaperReset = async (req: Request, res: Response) => {
   resetPaperTradingState();
-  const requestedCap = Number(req.body?.initialCapital || 10000);
-  const finalCap = requestedCap > 0 ? requestedCap : 10000;
+  const requestedCap = Number(req.body?.initialCapital || 100000);
+  const finalCap = requestedCap > 0 ? requestedCap : 100000;
   try {
     const { setPaperInitialCapital } = await import("../services/persistence");
     setPaperInitialCapital(finalCap);

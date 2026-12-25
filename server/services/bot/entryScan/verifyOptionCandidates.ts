@@ -84,6 +84,7 @@ export async function verifyOptionCandidates(
       liveLtp,
       isBullish,
       isOptionSellingMode,
+      signal,
     });
 
     const passedCosting = evaluateCandidateCosting({

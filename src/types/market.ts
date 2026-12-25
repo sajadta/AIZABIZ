@@ -127,6 +127,7 @@ export interface TradingSignal {
     status: boolean;
     timeframe5m: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
     timeframe15m: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+    timeframe30m?: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
   };
   institutionalQuantAnalysis?: {
     chartStructurePattern: string;

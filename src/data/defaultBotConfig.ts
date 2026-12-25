@@ -10,7 +10,7 @@ export const DEFAULT_BOT_CONFIG: BotConfig = {
   maxStockLossCount: 2,
   maxStockProfitCount: 5,
   selectedStrategy: 'PROFIT_MAX_100_PERCENT_MATRIX',
-  minConfidence: 0,
+  minConfidence: 72,
   maxCapitalPerTrade: 0, // 0 = Auto Dynamic Funds (100% Real Account Margin Sizing)
   maxTradesPerDay: 8,
   riskPerTradePercent: 1.5,

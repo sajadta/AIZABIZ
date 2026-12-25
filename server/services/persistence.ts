@@ -30,7 +30,7 @@ const LEGACY_TMP_STATE_PATH = path.join(os.tmpdir(), 'upstox_algo_state.json');
 const WORKSPACE_DB_PATH = path.join(process.cwd(), '.upstox_algo_state.json');
 
 export let postgresAvailable = isPostgresConfigured;
-export let paperInitialCapital = 10000;
+export let paperInitialCapital = 100000;
 
 export const setPostgresAvailable = (v: boolean) => {
   postgresAvailable = v;
@@ -224,8 +224,18 @@ export async function savePostgresDb() {
   }
 }
 
-export async function loadPostgresDb() {
+let activeLoadPromise: Promise<void> | null = null;
+
+export async function loadPostgresDb(): Promise<void> {
   if (isRunningUnderTest()) return;
+  if (activeLoadPromise) return activeLoadPromise;
+  activeLoadPromise = runLoadPostgresDb().finally(() => {
+    activeLoadPromise = null;
+  });
+  return activeLoadPromise;
+}
+
+async function runLoadPostgresDb(): Promise<void> {
   // Load from persistent workspace state first, migrating from legacy /tmp backups if needed
   try {
     const dbFileToLoad = fsSync.existsSync(WORKSPACE_DB_PATH)

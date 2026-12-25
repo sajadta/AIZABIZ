@@ -38,15 +38,16 @@ export function runAutonomousSelfHealingEngine() {
   // Heal ONLY invalid/corrupt bounds instead of silently overriding explicit user settings
   const currentSl = Number(botConfig.stopLossPercent);
   if (!Number.isFinite(currentSl) || currentSl <= 0 || currentSl > 50) {
-    botConfig.stopLossPercent = 16.0;
+    const prevSlText = Number.isFinite(currentSl) ? String(currentSl) : String(botConfig.stopLossPercent ?? "unset");
+    botConfig.stopLossPercent = 12.0;
     healedAny = true;
     supervisorState.autoHealHistory.unshift({
       id: "HEAL_SL_" + Date.now(),
       time: nowStr,
-      problemMl: `Stop Loss (${botConfig.stopLossPercent}%) അസാധുവായതിനാൽ പുനഃക്രമീകരിച്ചു.`,
-      autoActionMl: "ഓപ്ഷൻ ട്രേഡിംഗിനായി Stop Loss 16.0% ആയി സുരക്ഷിതമാക്കി.",
-      beforeValue: String(botConfig.stopLossPercent ?? "unset"),
-      afterValue: "16.0% (Bounds Restored)",
+      problemMl: `Stop Loss (${prevSlText}%) അസാധുവായതിനാൽ പുനഃക്രമീകരിച്ചു.`,
+      autoActionMl: "ഓപ്ഷൻ ട്രേഡിംഗിനായി Stop Loss 12.0% ആയി സുരക്ഷിതമാക്കി.",
+      beforeValue: prevSlText,
+      afterValue: "12.0% (Bounds Restored)",
     });
   }
 
@@ -65,7 +66,7 @@ export function runAutonomousSelfHealingEngine() {
   }
 
   const currentMinProfit = Number(botConfig.minOptionProfitAmount);
-  if (!Number.isFinite(currentMinProfit) || currentMinProfit < 250) {
+  if (!Number.isFinite(currentMinProfit) || currentMinProfit < 350) {
     botConfig.minOptionProfitAmount = 350;
     healedAny = true;
     supervisorState.autoHealHistory.unshift({

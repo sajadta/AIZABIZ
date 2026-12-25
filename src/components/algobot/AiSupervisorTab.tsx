@@ -82,7 +82,7 @@ export const AiSupervisorTab: React.FC<AiSupervisorTabProps> = ({
               <span className="px-2 py-0.5 rounded bg-black/50 border border-emerald-500/30">
                 SL Cap:{' '}
                 <strong className="text-emerald-400">
-                  {supervisorAudit.currentVerifiedConfig.stopLossPercent}% (Max ₹500)
+                  {supervisorAudit.currentVerifiedConfig.stopLossPercent}% (Limit ₹{botConfig.dailyMaxLossLimit || 800})
                 </strong>
               </span>
               <span className="px-2 py-0.5 rounded bg-black/50 border border-emerald-500/30">
@@ -177,7 +177,7 @@ export const AiSupervisorTab: React.FC<AiSupervisorTabProps> = ({
                 {language === 'ml' ? 'പരമാവധി നഷ്ട പരിധി (SL Cap)' : 'Max Stop-Loss Cap'}
               </span>
               <span className="text-lg font-black font-mono text-amber-300">
-                ₹500 / {botConfig.stopLossPercent}%
+                ₹{botConfig.dailyMaxLossLimit || 800} / {botConfig.stopLossPercent}%
               </span>
               <span className="text-[9px] text-emerald-400 block">
                 {language === 'ml' ? '120s വിഗിൾ ഷീൽഡ്' : '120s Wiggle Shield'}

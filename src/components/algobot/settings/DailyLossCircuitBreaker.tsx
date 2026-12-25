@@ -36,16 +36,16 @@ export const DailyLossCircuitBreaker: React.FC<DailyLossCircuitBreakerProps> = (
               {language === 'ml' ? 'റീസെറ്റ് ചെയ്യുക (Reset)' : 'UNLOCK / RESET'}
             </button>
           ) : (
-            <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold text-[10px] border border-emerald-500/30">
-              {language === 'ml' ? 'സുരക്ഷിതം (Armed)' : 'ARMED'}
+            <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold text-[10px] border border-amber-500/30">
+              {language === 'ml' ? 'ബൈപാസ്ഡ് (ലോക്ക് ഓഫ്)' : 'BYPASSED (LOCK OFF)'}
             </span>
           )}
         </div>
       </div>
       <p className="text-[11px] text-slate-200">
         {language === 'ml'
-          ? 'നിങ്ങൾ നിശ്ചയിച്ച നഷ്ടപരിധി (ഉദാ: ₹500) എത്തിയാൽ ബോട്ട് ഉടൻ തന്നെ എല്ലാ പൊസിഷനുകളും ക്ലോസ് ചെയ്യുകയും ട്രേഡിങ്ങ് നിർത്തുകയും ചെയ്യും.'
-          : 'Emergency auto square-off and bot halt if total intraday loss exceeds this limit.'}
+          ? 'മുമ്പത്തെ "സർക്യൂട്ട് ലോക്ക് ഒഴിവാക്കുക" നിർദ്ദേശപ്രകാരം ഹാർഡ് ഡെയ്‌ലി ലോസ് ലോക്ക് ഇപ്പോൾ ഓഫാണ് (Reference limit മാത്രം കാണിക്കുന്നു). 2 തുടർച്ചയായ നഷ്ടങ്ങൾക്ക് ശേഷം 15 മിനിറ്റ് കൂൾഡൗൺ ആക്ടീവാണ്.'
+          : 'Hard daily loss auto-lock is currently bypassed per prior preference (limit shown as reference). A 15-minute cooldown still pauses entries after 2 consecutive losses.'}
       </p>
       {/* Preset Buttons including ₹500 */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">

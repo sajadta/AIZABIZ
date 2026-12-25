@@ -189,7 +189,7 @@ test('SENSEX 84900 CE (+23.8%, +₹1,562 peak) locks high profit instead of fall
   );
 });
 
-test('SENSEX 84500 CE (+8.4%, +₹580 peak) ratchets SL above breakeven and exits in profit on rollover', async () => {
+test('SENSEX 84500 CE (+8.4%, +₹580 / +0.32R on ₹1L) stays loose to let rally grow, then ratchets at +11%', async () => {
   resetPaperState();
   botConfig.trailingStopLoss = true;
   botConfig.stopLossPercent = 16;
@@ -218,13 +218,29 @@ test('SENSEX 84500 CE (+8.4%, +₹580 peak) ratchets SL above breakeven and exit
     activePositions: paperPositions,
   });
 
+  // At +8.4% / +₹580 (+0.32R on ₹1L), SL protects breakeven+brok without prematurely choking the rally
   assert.ok(
-    Number(pos.lockedStopLossPrice || 0) >= 409,
-    `expected SENSEX 84500 CE trailing SL >= 409 (was frozen near 401.01), got ${pos.lockedStopLossPrice}`,
+    Number(pos.lockedStopLossPrice || 0) >= 400 && Number(pos.lockedStopLossPrice || 0) <= 405,
+    `expected loose breakeven protection on +0.32R rally, got ${pos.lockedStopLossPrice}`,
   );
 
-  // Drop to 407 triggers profit lock instead of bleeding all the way back to ₹401.01 (+₹26)
-  pos.currentLTP = 407;
+  // Once the rally clears +11% (439.00), the ladder locks real profit and harvests on rollover
+  pos.currentLTP = 439.0;
+  pos.highestLTP = 439.0;
+  await monitorOptionPosition(pos, {
+    token: '',
+    isEodSquareOff: false,
+    isBtstHoldRecommended: false,
+    quoteObj: undefined,
+    latestUnderlyingSig: undefined,
+    activePositions: paperPositions,
+  });
+  assert.ok(
+    Number(pos.lockedStopLossPrice || 0) >= 412,
+    `expected SENSEX 84500 CE trailing SL >= 412 after +11% rally, got ${pos.lockedStopLossPrice}`,
+  );
+
+  pos.currentLTP = 410;
   await monitorOptionPosition(pos, {
     token: '',
     isEodSquareOff: false,
@@ -237,8 +253,8 @@ test('SENSEX 84500 CE (+8.4%, +₹580 peak) ratchets SL above breakeven and exit
   assert.equal(paperPositions.length, 0, 'SENSEX 84500 CE must exit in profit when dropping below locked SL');
   assert.equal(paperTradeHistory.length, 1);
   assert.ok(
-    paperTradeHistory[0].netRealizedPnL > 150,
-    `expected net realized profit > ₹150 instead of +₹26.19, got ${paperTradeHistory[0].netRealizedPnL}`,
+    paperTradeHistory[0].netRealizedPnL > 200,
+    `expected net realized profit > ₹200 after +11% rally, got ${paperTradeHistory[0].netRealizedPnL}`,
   );
 });
 

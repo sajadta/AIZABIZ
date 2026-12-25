@@ -126,11 +126,58 @@ export function evaluateLivePositionParameters(
 
   const hasLiveDepth = liveChainMetrics?.bidAskRatio !== undefined;
   const hasLiveIv = liveChainMetrics?.iv !== undefined && entryIv > 0;
+  const entryVolume = Number(pos.entryVolume || 0);
+  const hasLiveVolume =
+    liveChainMetrics?.volume !== undefined && entryVolume > 0 && volume >= entryVolume;
+  const entryOi = Number(pos.entryOi || 0);
+  const entryOiChange = Number(pos.entryOiChange ?? 0);
+  const hasLiveOiDelta =
+    entryOi > 0 &&
+    ((liveChainMetrics?.oi !== undefined && oi > 0) ||
+      (liveChainMetrics?.oiChange !== undefined && pos.entryOiChange !== undefined));
+  const oiDeltaSinceEntry =
+    liveChainMetrics?.oi !== undefined && entryOi > 0
+      ? oi - entryOi
+      : liveChainMetrics?.oiChange !== undefined && pos.entryOiChange !== undefined
+        ? oiChange - entryOiChange
+        : 0;
+  const peakLtp = Number(input.highestLtp || ltp);
+  const pullbackFromPeakPct = peakLtp > 0 ? ((peakLtp - ltp) / peakLtp) * 100 : 0;
+
   const sellerWallForming = hasLiveDepth && bidAskRatio < 0.65;
   const buyerPressureStrong = !hasLiveDepth || bidAskRatio >= 1.15;
   const ivCrushing = hasLiveIv && ivChangePct <= -20;
+  const ivSoftDrop = hasLiveIv && ivChangePct <= -8 && !ivCrushing;
   const ivExpanding = hasLiveIv && ivChangePct >= 4;
-  const thetaDecayHeavy = ltp > 0 && Math.abs(theta) / ltp > 0.25 && absDelta < 0.48;
+  // Upstox option volume is cumulative intraday volume; near-zero growth (<0.9%) over 3+ min
+  // while already in meaningful profit (+6%+) signals buyer exhaustion / thinning rally momentum.
+  const volumeGainRatio = hasLiveVolume ? (volume - entryVolume) / entryVolume : 1;
+  const volumeExhausting =
+    hasLiveVolume && tradeAgeSeconds >= 180 && pnlPercent >= 6 && volumeGainRatio < 0.009;
+  // Fresh OI piling into our strike (>= +8% vs entry OI) while price stalls/pulls back off peak
+  // indicates fresh option writing capping upside momentum.
+  const oiAdverseBuildup =
+    hasLiveOiDelta &&
+    tradeAgeSeconds >= 90 &&
+    oiDeltaSinceEntry >= entryOi * 0.08 &&
+    (pullbackFromPeakPct >= 1.5 || !isOption1mTrendIntact);
+  const thetaDecayHeavy =
+    tradeAgeSeconds >= 120 &&
+    pnlPercent < 3 &&
+    ltp > 0 &&
+    Math.abs(theta) / ltp > 0.25 &&
+    absDelta < 0.48;
+
+  const cautionCount = [
+    nearOiWall,
+    sellerWallForming,
+    ivSoftDrop,
+    ivCrushing,
+    volumeExhausting,
+    oiAdverseBuildup,
+    isOptionClimaxReversal,
+    thetaDecayHeavy,
+  ].filter(Boolean).length;
 
   let reversalScore = 0;
   if (isUnderlyingParametersReversing) reversalScore += 2;
@@ -138,6 +185,9 @@ export function evaluateLivePositionParameters(
   if (isOptionClimaxReversal) reversalScore += 1;
   if (sellerWallForming) reversalScore += 2;
   if (ivCrushing) reversalScore += 1;
+  if (ivSoftDrop && (pnlPercent >= 3 || cautionCount >= 2)) reversalScore += 1;
+  if (volumeExhausting) reversalScore += 1;
+  if (oiAdverseBuildup) reversalScore += 1;
   if (nearOiWall && !buyerPressureStrong) reversalScore += 1;
   if (thetaDecayHeavy && pnlPercent < 4) reversalScore += 1;
 
@@ -149,6 +199,9 @@ export function evaluateLivePositionParameters(
     buyerPressureStrong &&
     !sellerWallForming &&
     !ivCrushing &&
+    !ivSoftDrop &&
+    !volumeExhausting &&
+    !oiAdverseBuildup &&
     (pnlPercent >= 4 ||
       (ltp > pos.buyPrice && (absDelta >= 0.5 || gamma >= 0.0015 || ivExpanding)));
 
@@ -178,43 +231,59 @@ export function evaluateLivePositionParameters(
     const issues: string[] = [];
     if (sellerWallForming) issues.push(`Seller wall (${bidAskRatio.toFixed(2)}x)`);
     if (ivCrushing) issues.push(`IV drop (${ivChangePct.toFixed(1)}%)`);
+    else if (ivSoftDrop) issues.push(`IV cooling (${ivChangePct.toFixed(1)}%)`);
+    if (volumeExhausting) issues.push('Volume fade');
+    if (oiAdverseBuildup) issues.push(`Adverse OI (+${Math.round((oiDeltaSinceEntry / Math.max(1, entryOi)) * 100)}%)`);
     if (isUnderlyingParametersReversing) issues.push('Underlying flip');
     if (isOption1mBreakingDown) issues.push('1m breakdown');
     reasonEn = `${issues.join(' + ') || 'Live parameter reversal'} — SL tightened to protect capital/profit.`;
     reasonMl = `${issues.join(' + ') || 'ലൈവ് പരാമീറ്ററുകൾ തിരിഞ്ഞു'} — ലാഭം/മൂലധനം സംരക്ഷിക്കാൻ Auto-SL മുറുക്കി.`;
-  } else if (nearOiWall || sellerWallForming || ivCrushing || isOptionClimaxReversal || thetaDecayHeavy) {
+  } else if (
+    nearOiWall ||
+    sellerWallForming ||
+    ivCrushing ||
+    ivSoftDrop ||
+    volumeExhausting ||
+    oiAdverseBuildup ||
+    isOptionClimaxReversal ||
+    thetaDecayHeavy
+  ) {
     regime = 'WALL_CAUTION';
     regimeMl = nearOiWall
       ? 'OI പ്രതിരോധ മതിലിനടുത്ത് (OI Wall Caution)'
       : sellerWallForming
         ? 'വില്പന സമ്മർദ്ദം ഉയരുന്നു (Seller Wall Caution)'
-        : 'ജാഗ്രതാ നിരീക്ഷണം (Caution — Tight SL)';
+        : volumeExhausting || oiAdverseBuildup || ivSoftDrop
+          ? 'പീക്ക് ക്ഷീണ സൂചന (Peak Exhaustion Caution)'
+          : 'ജാഗ്രതാ നിരീക്ഷണം (Caution — Tight SL)';
     shouldTightenSl = true;
-    // Standalone top-of-book seller-wall blips (while underlying & 1m trend stay intact)
-    // get 4.0% breathing room instead of choking a winning runner at 2.5%.
-    const isUnconfirmedSellerWallOnly =
-      sellerWallForming &&
+    // Standalone unconfirmed warning (single blip while underlying & 1m trend stay intact)
+    // gets 6.5% breathing room; 2+ confirmations tighten sharply to 2.5%–3.0%.
+    const isSingleUnconfirmedWarning =
+      cautionCount === 1 &&
       !nearOiWall &&
       !ivCrushing &&
       !isOptionClimaxReversal &&
       !isUnderlyingParametersReversing &&
-      isOption1mTrendIntact;
+      isOption1mTrendIntact &&
+      (sellerWallForming || ivSoftDrop || volumeExhausting || oiAdverseBuildup);
     slTightenFactor = nearOiWall
       ? 0.975
-      : isUnconfirmedSellerWallOnly
-        ? 0.96
-        : sellerWallForming
+      : isSingleUnconfirmedWarning
+        ? 0.935
+        : sellerWallForming || cautionCount >= 2
           ? 0.975
           : 0.97;
-    const wallNote = nearOiWall
-      ? `Near ${isCallOption ? callWallStrike : putWallStrike} OI wall`
-      : sellerWallForming
-        ? `Bid/Ask ${bidAskRatio.toFixed(2)}x weak`
-        : ivCrushing
-          ? `IV crush ${ivChangePct.toFixed(1)}%`
-          : isOptionClimaxReversal
-            ? 'Climax upper wick'
-            : 'Heavy theta decay';
+    const notes: string[] = [];
+    if (nearOiWall) notes.push(`Near ${isCallOption ? callWallStrike : putWallStrike} OI wall`);
+    if (sellerWallForming) notes.push(`Bid/Ask ${bidAskRatio.toFixed(2)}x weak`);
+    if (ivCrushing) notes.push(`IV crush ${ivChangePct.toFixed(1)}%`);
+    else if (ivSoftDrop) notes.push(`IV cooling ${ivChangePct.toFixed(1)}%`);
+    if (volumeExhausting) notes.push('Volume exhaustion');
+    if (oiAdverseBuildup) notes.push(`Fresh OI writing +${Math.round((oiDeltaSinceEntry / Math.max(1, entryOi)) * 100)}%`);
+    if (isOptionClimaxReversal) notes.push('Climax upper wick');
+    if (thetaDecayHeavy) notes.push('Heavy theta decay');
+    const wallNote = notes.join(' + ') || 'Exhaustion caution';
     reasonEn = `${wallNote} — Auto-SL tightened (${(slTightenFactor * 100).toFixed(1)}% lock).`;
     reasonMl = `${wallNote} — Auto-SL ${(slTightenFactor * 100).toFixed(1)}% ആയി മുകളിലേക്ക് ലോക്ക് ചെയ്തു.`;
   } else if (isStrongRally) {

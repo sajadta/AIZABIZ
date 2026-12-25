@@ -19,6 +19,8 @@ import { wss } from "./realtime";
 
 const _require = typeof require !== "undefined" ? require : createRequire(import.meta.url);
 
+let backgroundLoopsStarted = false;
+
 export async function bootstrap(app: express.Application, port: number) {
   await loadPostgresDb().catch(() => { /* ignore */ });
   if (!securityLockState.sessionSigningSecret || securityLockState.sessionSigningSecret.length < 32) {
@@ -29,25 +31,12 @@ export async function bootstrap(app: express.Application, port: number) {
   }
   const isProd = process.env.NODE_ENV === "production" || Boolean(process.env.RENDER);
 
-  let viteMw: any = null;
-  let viteReadyPromise: Promise<void> = Promise.resolve();
-
   if (!isProd) {
-    viteReadyPromise = createViteServer({
+    const vite = await createViteServer({
       server: { middlewareMode: true, hmr: false, watch: null },
       appType: "spa",
-    }).then((vite) => {
-      viteMw = vite.middlewares;
     });
-    app.use(async (req: Request, res: Response, next) => {
-      if (!viteMw) {
-        await viteReadyPromise;
-      }
-      if (viteMw) {
-        return viteMw(req, res, next);
-      }
-      next();
-    });
+    app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), "dist");
     app.use(express.static(distPath, { maxAge: "30d", dotfiles: "allow" }));
@@ -58,8 +47,20 @@ export async function bootstrap(app: express.Application, port: number) {
 
   const server = app.listen(port, "0.0.0.0", () => {
     console.log(`Upstox Live Algo Server running on http://0.0.0.0:${port}`);
+    if (backgroundLoopsStarted) return;
+    backgroundLoopsStarted = true;
+
     warmUpUpstoxTransport();
     fetchRealNseQuotesFallback().catch(() => {});
+    setInterval(() => {
+      savePostgresDb().catch(() => { /* ignore */ });
+    }, 5000);
+    // Continuously poll public webhook relay & Render bridge every 6 seconds when not connected
+    setInterval(() => {
+      if (!upstoxConfig.accessToken || invalidTokens.has(upstoxConfig.accessToken)) {
+        syncTokenFromRenderWebhookBridge().catch(() => { /* ignore */ });
+      }
+    }, 6000);
     (async () => {
       await ensureProxyHealthVerified(4500).catch(() => {});
       if (upstoxConfig.accessToken) {
@@ -97,7 +98,9 @@ export async function bootstrap(app: express.Application, port: number) {
     startBotEngine();
   });
 
-  await viteReadyPromise;
+  server.on("error", (err: NodeJS.ErrnoException) => {
+    console.error(`HTTP server listen error on port ${port}:`, err.message || err);
+  });
 
   try {
     const { Server: SocketIOServer } = _require("socket.io");

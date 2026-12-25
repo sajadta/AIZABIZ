@@ -152,3 +152,100 @@ test('decideOptionExit expands dynamic target and attaches liveParameterAudit on
     `expected target to expand past 125 during strong rally, got ${pos.target}`,
   );
 });
+
+test('evaluateLivePositionParameters does not trigger premature theta WALL_CAUTION during first 2 minutes', () => {
+  const freshTrade = evaluateLivePositionParameters({
+    pos: {
+      buyPrice: 60,
+      symbol: 'NIFTY 25400 PE',
+      entryDelta: -0.42,
+      entryIv: 18,
+      entryBidAskRatio: 1.0,
+    },
+    ltp: 60.5,
+    highestLtp: 61.0,
+    pnlPercent: 0.8,
+    tradeAgeSeconds: 25,
+    isCallOption: false,
+    isUnderlyingParametersReversing: false,
+    isOption1mTrendIntact: true,
+    isOptionClimaxReversal: false,
+    isOption1mBreakingDown: false,
+    liveChainMetrics: {
+      delta: -0.42,
+      theta: -25,
+      iv: 18,
+      bidAskRatio: 1.0,
+    },
+  });
+  assert.equal(freshTrade.regime, 'STEADY_HOLD');
+  assert.equal(freshTrade.shouldTightenSl, false);
+});
+
+test('evaluateLivePositionParameters keeps 6.5% room on lone IV -9% cooling but tightens on multi-signal exhaustion', () => {
+  // Single early warning (IV -9.5% only, trend intact) -> caution with 6.5% room, no target expansion
+  const loneIvDrop = evaluateLivePositionParameters({
+    pos: {
+      buyPrice: 200,
+      symbol: 'NIFTY 25500 CE',
+      entryDelta: 0.5,
+      entryIv: 20,
+      entryVolume: 100000,
+      entryOi: 50000,
+    },
+    ltp: 222,
+    highestLtp: 223,
+    pnlPercent: 11,
+    tradeAgeSeconds: 200,
+    isCallOption: true,
+    isUnderlyingParametersReversing: false,
+    isOption1mTrendIntact: true,
+    isOptionClimaxReversal: false,
+    isOption1mBreakingDown: false,
+    liveChainMetrics: {
+      delta: 0.53,
+      iv: 18.1, // -9.5%
+      volume: 120000, // healthy +20% cumulative volume growth
+      oi: 51000, // +2% only
+      bidAskRatio: 1.2,
+      callWallStrike: 26000,
+      underlyingLtp: 25520,
+    },
+  });
+  assert.equal(loneIvDrop.regime, 'WALL_CAUTION');
+  assert.equal(loneIvDrop.shouldExpandTarget, false);
+  assert.equal(loneIvDrop.slTightenFactor, 0.935);
+
+  // Combined Volume exhaustion + Fresh OI writing (+12% OI while off peak) + IV -9.5% cooling -> tight 0.975 lock
+  const multiExhaustion = evaluateLivePositionParameters({
+    pos: {
+      buyPrice: 200,
+      symbol: 'NIFTY 25500 CE',
+      entryDelta: 0.5,
+      entryIv: 20,
+      entryVolume: 100000,
+      entryOi: 50000,
+    },
+    ltp: 219,
+    highestLtp: 225, // -2.7% pullback off peak
+    pnlPercent: 9.5,
+    tradeAgeSeconds: 240,
+    isCallOption: true,
+    isUnderlyingParametersReversing: false,
+    isOption1mTrendIntact: true,
+    isOptionClimaxReversal: false,
+    isOption1mBreakingDown: false,
+    liveChainMetrics: {
+      delta: 0.51,
+      iv: 18.1, // -9.5%
+      volume: 100800, // only +0.8% growth in 4 minutes -> volume exhaustion
+      oi: 56000, // +12% fresh OI writing while stalling off peak
+      bidAskRatio: 1.0,
+      callWallStrike: 26000,
+      underlyingLtp: 25515,
+    },
+  });
+  assert.equal(multiExhaustion.regime, 'WALL_CAUTION');
+  assert.equal(multiExhaustion.shouldTightenSl, true);
+  assert.equal(multiExhaustion.slTightenFactor, 0.975);
+});

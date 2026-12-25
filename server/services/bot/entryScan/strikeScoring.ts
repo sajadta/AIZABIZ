@@ -170,22 +170,55 @@ export const scoreStrikeCandidate = (input: StrikeScoringInput): StrikeScoringRe
     return { score, skip: true, cheapestSkippedStrikeForCap };
   }
 
-  // Crisp lower-premium sweet spot (₹28–₹165 & <= ₹5,200 lot outlay) for higher ROI & parallel slots
-  if (ltp >= 28 && ltp <= 165 && totalRequiredWithBrokerage <= 5200) {
-    score += 95;
-  } else if (ltp > 340) {
-    score -= 140;
-  } else if (ltp > 260) {
-    score -= 75;
+  // Brokerage-drag awareness: reward liquid ATM contracts (<2% round-trip drag)
+  // and penalize high-friction cheap strikes where flat ₹60+ fees erode edge.
+  if (strikeBrokerageDragPct <= 0.012) {
+    score += 55;
+  } else if (strikeBrokerageDragPct <= 0.02) {
+    score += 25;
+  } else if (strikeBrokerageDragPct > 0.03) {
+    score -= 80;
   }
 
-  // Capital-concentration penalty: prevent a single lot from locking >80% of a <= ₹25k account
+  // Healthy mid-premium sweet spot (₹55–₹220 with <=2.5% drag); stop rewarding high-drag cheap options
+  const isHealthyHighPremium =
+    strikeBrokerageDragPct <= 0.015 && absDelta >= 0.45 && absDelta <= 0.65;
+  if (ltp >= 55 && ltp <= 220 && totalRequiredWithBrokerage <= 6500 && strikeBrokerageDragPct <= 0.025) {
+    score += 95;
+  } else if (ltp >= 28 && ltp < 55 && strikeBrokerageDragPct > 0.025) {
+    score -= 90;
+  } else if (ltp > 340) {
+    score -= isHealthyHighPremium ? 35 : 160;
+  } else if (ltp > 260) {
+    score -= isHealthyHighPremium ? 15 : 80;
+  }
+
+  // Stop-loss breathing-room awareness on small accounts (<= ₹25k, capped at ₹390 risk/trade):
+  // Expensive lots (>₹7,100, e.g. SENSEX ₹355–₹550) squeeze ₹390 down to 3.5%–5.4% — causing
+  // normal 1-minute noise to stop trades out in ~24 seconds. Prefer ₹3.6k–₹5.7k sweet spot.
+  if (effectiveCapital > 0 && effectiveCapital <= 25000 && totalRequiredWithBrokerage > 0) {
+    const slRoomPct = 390 / totalRequiredWithBrokerage;
+    if (slRoomPct < 0.055) {
+      score -= 120;
+    } else if (slRoomPct >= 0.068 && strikeBrokerageDragPct <= 0.022) {
+      score += 70;
+    }
+  }
+
+  // Capital-concentration penalty: preserve multi-slot diversification above ₹15k,
+  // while permitting a single healthy (<2% drag) ATM lot on ₹6.5k–₹15k accounts.
   if (
     effectiveCapital > 0 &&
     effectiveCapital <= 25000 &&
     totalRequiredWithBrokerage > effectiveCapital * 0.8
   ) {
-    score -= 250;
+    if (effectiveCapital > 15000) {
+      score -= 250;
+    } else if (strikeBrokerageDragPct > 0.02) {
+      score -= 200;
+    } else {
+      score -= 60;
+    }
   }
 
   if (absDelta >= 0.46 && absDelta <= 0.65) {

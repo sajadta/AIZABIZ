@@ -1,6 +1,6 @@
 import dotenv from 'dotenv';
 import path from 'path';
-dotenv.config();
+dotenv.config({ quiet: true });
 
 export const PERSISTENT_TOKEN_BACKUP_PATH = path.join(process.cwd(), ".upstox_token_backup.json");
 
@@ -10,7 +10,7 @@ export const botConfig = {
   mode: "PAPER_TRADING",
   userExplicitlySelectedMode: false,
   selectedStrategy: "PROFIT_MAX_100_PERCENT_MATRIX",
-  minConfidence: 0,
+  minConfidence: 72,
   paperBalanceResetAt: 0,
   maxCapitalPerTrade: 0,
   riskPerTradePercent: 1.5,

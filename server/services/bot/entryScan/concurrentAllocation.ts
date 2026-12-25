@@ -22,7 +22,7 @@ export function computeConcurrentSlots({
   if (userConfiguredMax > 0) {
     maxAllowedConcurrent = Math.min(6, Math.max(1, userConfiguredMax));
   } else {
-    const slotUnit = mode === 'UPSTOX_LIVE' ? 3200 : 2800;
+    const slotUnit = mode === 'UPSTOX_LIVE' ? 6500 : 6000;
     const rawSlots = Math.floor(Math.max(0, effectiveCapital) / slotUnit);
     maxAllowedConcurrent = Math.max(1, Math.min(4, rawSlots || 1));
   }
@@ -41,9 +41,9 @@ export function computePerTradeCapitalBudget({
 }: PerTradeBudgetInput): number {
   if (effectiveCapital <= 0) return 0;
   if (remainingSlots <= 1) return Number(effectiveCapital.toFixed(2));
-  // Slice available cash evenly across open slots (with small reserve) so multiple
-  // profitable index options can enter concurrently rather than slot #1 consuming 100%.
-  if (effectiveCapital >= 4800) {
+  // Only slice cash across concurrent slots when each slot stays solidly inside
+  // the STANDARD ATM tier (>= ₹6,000/slot) to avoid 3–4% brokerage-drag lottery strikes.
+  if (effectiveCapital >= 12000) {
     return Number((effectiveCapital / remainingSlots).toFixed(2));
   }
   return Number(effectiveCapital.toFixed(2));

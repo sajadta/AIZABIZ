@@ -34,7 +34,10 @@ import {
 } from './entryScan/concurrentAllocation';
 import {
   GLOBAL_POST_EXIT_COOLDOWN_MS,
+  QUICK_SL_WHIPSAW_COOLDOWN_MS,
+  CONSECUTIVE_LOSS_GLOBAL_COOLDOWN_MS,
   PROFIT_POST_EXIT_COOLDOWN_MS,
+  MAX_QUALITY_TRADES_PER_DAY,
 } from './antiChurn';
 import {
   buildMarketScanStatusLog,
@@ -73,12 +76,23 @@ export async function runEntryScan(ctx: {
 
   // Enforce 3-minute global post-exit cooldown so fresh 1m/3m candles settle before new entries
   const nowCooldownCheckMs = Date.now();
-  const latestLiveExitTrade = activeSessionTrades
-    .map((t: any) => ({
-      ts: t.closeTime ? new Date(t.closeTime).getTime() : 0,
-      net: getTradeNetPnL(t),
-    }))
-    .sort((a: any, b: any) => b.ts - a.ts)[0];
+  const sortedRecentTrades = activeSessionTrades
+    .map((t: any) => {
+      const openTs = t.openTime ? new Date(t.openTime).getTime() : Number(t.openedAtMs || 0);
+      const closeTs = t.closeTime ? new Date(t.closeTime).getTime() : 0;
+      return {
+        ts: closeTs,
+        holdSeconds: openTs > 0 && closeTs > openTs ? (closeTs - openTs) / 1000 : 999,
+        net: getTradeNetPnL(t),
+      };
+    })
+    .sort((a: any, b: any) => b.ts - a.ts);
+  let trailingConsecutiveLosses = 0;
+  for (const t of sortedRecentTrades) {
+    if (t.net < 0) trailingConsecutiveLosses++;
+    else break;
+  }
+  const latestLiveExitTrade = sortedRecentTrades[0];
   const latestClosedMeta = Object.values(recentClosedStrikes).sort(
     (a: any, b: any) => (b?.exitTime || 0) - (a?.exitTime || 0),
   )[0] as any;
@@ -89,20 +103,27 @@ export async function runEntryScan(ctx: {
     latestClosedTs >= liveExitTs && latestClosedMeta
       ? Number(latestClosedMeta?.netRealizedPnL ?? 0) > 0
       : Number(latestLiveExitTrade?.net ?? 0) > 0;
+  const latestWasQuickSlWhipsaw =
+    !latestExitWasProfit &&
+    Number(latestLiveExitTrade?.holdSeconds ?? 999) <= 60;
   const requiredCooldownMs = latestExitWasProfit
     ? PROFIT_POST_EXIT_COOLDOWN_MS
-    : GLOBAL_POST_EXIT_COOLDOWN_MS;
+    : trailingConsecutiveLosses >= 2
+      ? CONSECUTIVE_LOSS_GLOBAL_COOLDOWN_MS
+      : latestWasQuickSlWhipsaw
+        ? QUICK_SL_WHIPSAW_COOLDOWN_MS
+        : GLOBAL_POST_EXIT_COOLDOWN_MS;
   const isInPostExitCooldown =
     effectiveLastExitMs > 0 && nowCooldownCheckMs - effectiveLastExitMs < requiredCooldownMs;
 
-  // Check Market Open Time Window (09:15 AM to 15:15 PM IST for NEW NSE/BSE Options entries on Trading Days Monday-Friday)
+  // Check Market Open Time Window (09:15 AM to 14:59 PM IST for NEW NSE/BSE Options entries).
+  // Cut off fresh entries 25 min before 15:25 IST EOD auto square-off so trades have runway.
   const currentHour = nowIst.getHours();
   const currentMinute = nowIst.getMinutes();
   const currentDay = nowIst.getDay(); // 0: Sun, 6: Sat
   const isTradingDay = currentDay >= 1 && currentDay <= 5;
   const isNseTradingHours =
-    (currentHour > 9 || (currentHour === 9 && currentMinute >= 15)) &&
-    (currentHour < 15 || (currentHour === 15 && currentMinute <= 15));
+    (currentHour > 9 || (currentHour === 9 && currentMinute >= 15)) && currentHour < 15;
   const isTradingHours = isNseTradingHours;
 
   const scanIntervalMs = token ? 4500 : 8000;
@@ -161,8 +182,14 @@ export async function runEntryScan(ctx: {
     const marketAlphaCandidates: SizedOptionCandidate[] = [];
     const currentTickMultiIndexComparison: any[] = [];
 
-    // Continuous Trading Engine: No artificial daily trade limit cap
-    const isDailyTradeLimitReached = false;
+    // Unlimited profitable trades per day: winning days never get capped.
+    // Only pause new entries if the day is net negative AND hits max losing trades.
+    const maxDailyLossTrades = Math.max(
+      3,
+      Number((botConfig as any).maxDailyLossTrades || MAX_QUALITY_TRADES_PER_DAY),
+    );
+    const isDailyTradeLimitReached =
+      todayRealizedPnL < 0 && todayOptionLossCount >= maxDailyLossTrades;
     const userConfiguredMax = Number((botConfig as any).maxConcurrentTrades ?? 0);
     const { maxAllowedConcurrent, remainingSlots } = computeConcurrentSlots({
       effectiveCapital,

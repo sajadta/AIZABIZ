@@ -76,8 +76,7 @@ export function evaluateCandidateCosting({
     liveOptLtp * 0.25,
     candRunwayPoints * candDeltaAbs + candGammaGainPts,
   );
-  const freshBaseMult =
-    liveOptLtp <= 14 ? 1.65 : liveOptLtp <= 65 ? 1.45 : liveOptLtp <= 120 ? 1.35 : 1.28;
+  const freshBaseMult = 1.28;
   const freshTargetMult = Math.max(
     freshBaseMult,
     (liveOptLtp + candExpGainPts) / (liveOptLtp || 1),
@@ -163,12 +162,12 @@ export function evaluateCandidateCosting({
   const capCeilingForCheck = isOptionSellingMode ? effectiveCapital : compactCapCeiling;
 
   // Pre-entry deep Greek, Orderbook & OI-Wall Traps
-  const isIvCrushTrap = candIv > 48 && candDeltaAbs < 0.55;
+  const isIvCrushTrap = candIv > 45 || (candIv > 38 && candDeltaAbs < 0.48);
   const isLiquidTopOfBookSnapshot =
     Boolean(cand.isTopOfBookOnly) &&
     Number(cand.volume || 0) >= 500000 &&
     Number(cand.bidAskSpreadPct ?? 0) <= 0.8;
-  const minSellerWallRatio = isLiquidTopOfBookSnapshot ? 0.2 : 0.62;
+  const minSellerWallRatio = isLiquidTopOfBookSnapshot ? 0.35 : 0.62;
   const isSellerWallTrap = candBidAskRatio > 0 && candBidAskRatio < minSellerWallRatio;
   const dailyThetaBleedRatio = liveOptLtp > 0 ? candThetaAbs / liveOptLtp : 0;
   const isExpiryDay0DTE = Boolean(
@@ -203,6 +202,22 @@ export function evaluateCandidateCosting({
     (liveLtp - putWallStrike) / (liveLtp || 1) <= 0.0022 &&
     rvolNow < 1.2;
 
+  // On small/standard accounts (<= ₹25k) where max risk is capped at ₹390,
+  // hard-block oversized 1-lot contracts (>~₹6,500, i.e. <6.0% SL room).
+  // 36-trade live audit proved <5% lost -₹1,939 net and 5–7% lost -₹220 net,
+  // whereas 7%+ sweet-spot trades delivered +₹1,300 net (66.7% win rate).
+  const accountRiskCapForSl =
+    effectiveCapital > 30000
+      ? Math.max(390, Math.min(18000, Math.round(effectiveCapital * 0.018)))
+      : 390;
+  const slRoomPct =
+    cand.totalRequiredWithBrokerage > 0
+      ? (accountRiskCapForSl / cand.totalRequiredWithBrokerage) * 100
+      : 0;
+  const minRequiredSlRoomPct = effectiveCapital <= 25000 ? 6.0 : 5.5;
+  const isImpossibleSlRoom =
+    effectiveCapital > 0 && !isOptionSellingMode && slRoomPct < minRequiredSlRoomPct;
+
   if (
     cand.expectedNetProfit < minReqNetProfit ||
     liveOptLtp < tierCfg.minLtp ||
@@ -216,6 +231,7 @@ export function evaluateCandidateCosting({
     isStrikeBeyondPutWall ||
     isPinnedAtCallWall ||
     isPinnedAtPutWall ||
+    isImpossibleSlRoom ||
     (effectiveCapital > 0 && entryCashCapCheck > capCeilingForCheck)
   ) {
     candMomentumOk = false;

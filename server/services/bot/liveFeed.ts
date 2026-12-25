@@ -24,7 +24,7 @@ export async function prepareTickContext(): Promise<BotTickContext | null> {
       if (Date.now() - getCachedUpstoxLivePositions().timestamp < 3500) {
         activePositions = getCachedUpstoxLivePositions().list;
       } else {
-        getCachedUpstoxLivePositions().timestamp = Date.now();
+        setCachedUpstoxLivePositions({ ...getCachedUpstoxLivePositions(), timestamp: Date.now() });
         const [pData, dayOrders]: [any, any[]] = await Promise.all([
           resilientFetchJson(
             "https://api.upstox.com/v2/portfolio/short-term-positions",
@@ -95,11 +95,11 @@ export async function prepareTickContext(): Promise<BotTickContext | null> {
             .filter((p: any): p is NonNullable<typeof p> => p !== null);
           setCachedUpstoxLivePositions({ timestamp: Date.now(), list: activePositions });
         } else {
-          getCachedUpstoxLivePositions().timestamp = Date.now();
+          setCachedUpstoxLivePositions({ ...getCachedUpstoxLivePositions(), timestamp: Date.now() });
         }
       }
     } catch (err) {
-      getCachedUpstoxLivePositions().timestamp = Date.now();
+      setCachedUpstoxLivePositions({ ...getCachedUpstoxLivePositions(), timestamp: Date.now() });
       console.error("Error fetching live positions for bot:", err);
     }
   }

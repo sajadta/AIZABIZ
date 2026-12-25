@@ -14,6 +14,7 @@ export interface LiveTrajectoryRadarParams {
   protectedNetFloor: number;
   isUnderlyingParametersReversing: boolean;
   isOption1mTrendIntact: boolean;
+  trendTimeframe?: '5m' | '1m';
   isPeakInflectionAlert: boolean;
   hasReachedForecastTarget: boolean;
   posPnL: number;
@@ -30,6 +31,7 @@ export function buildLiveTrajectoryRadar(p: LiveTrajectoryRadarParams) {
     protectedNetFloor,
     isUnderlyingParametersReversing,
     isOption1mTrendIntact,
+    trendTimeframe = '1m',
     isPeakInflectionAlert,
     hasReachedForecastTarget,
     posPnL,
@@ -91,6 +93,7 @@ export function buildLiveTrajectoryRadar(p: LiveTrajectoryRadarParams) {
     protectedNetFloor,
     forecastedMaxOptionPrice: dynamicTargetPrice,
     option1mTrendIntact: isOption1mTrendIntact,
+    trendTimeframe,
     underlyingAligned: !isUnderlyingParametersReversing,
     parameterRegime: liveParameterAudit?.regime,
     parameterReasonMl: liveParameterAudit?.reasonMl,

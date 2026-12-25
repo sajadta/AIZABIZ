@@ -107,13 +107,21 @@ export function buildSupervisorAuditReport() {
       patch: { trailingStopLoss: true },
     });
   }
-  if (Number(botConfig.minConfidence ?? 0) > 0) {
+  if (Number(botConfig.minConfidence ?? 0) === 0) {
     issuesDetected.push({
-      code: 'LEGACY_CONFIDENCE_LOCK',
+      code: 'CONFIDENCE_GATE_OFF',
       severity: 'MEDIUM',
-      problemMl: `Min Confidence ${botConfig.minConfidence}% ലോക്ക് നല്ല മൾട്ടി-പരാമീറ്റർ ട്രേഡുകളെ തടയാൻ സാധ്യതയുണ്ട്.`,
-      solutionMl: 'കൃത്രിമ Confidence % ഒഴിവാക്കി Full Parameter Verification Gate ആക്കാം.',
-      patch: { minConfidence: 0 },
+      problemMl: 'Min Confidence 0% ആയതിനാൽ ദുർബലമായ (68–71%) സിഗ്നലുകളും എൻട്രിയാകാൻ സാധ്യതയുണ്ട്.',
+      solutionMl: 'വ്യാജ എൻട്രികളും ബ്രോക്കറേജ് നഷ്ടവും കുറയ്ക്കാൻ Min Confidence 72% ആക്കുക.',
+      patch: { minConfidence: 72 },
+    });
+  } else if (Number(botConfig.minConfidence ?? 0) > 85) {
+    issuesDetected.push({
+      code: 'OVER_RESTRICTIVE_CONFIDENCE',
+      severity: 'MEDIUM',
+      problemMl: `Min Confidence ${botConfig.minConfidence}% വളരെ ഉയർന്നതിനാൽ നല്ല ബ്രേക്ക്ഔട്ട് ട്രേഡുകൾ നഷ്ടപ്പെടാം.`,
+      solutionMl: 'സന്തുലിതമായ 72% മിനിമം കോൺഫിഡൻസ് പരിധി ഉപയോഗിക്കുക.',
+      patch: { minConfidence: 72 },
     });
   }
   if (lossCount > 0) {

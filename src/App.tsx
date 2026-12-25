@@ -270,7 +270,7 @@ const UnlockedTradingTerminal: React.FC<UnlockedTradingTerminalProps> = ({
     tradeHistory,
     orders,
     mode,
-    initialCapital: botConfig.paperInitialCapital ?? 10000,
+    initialCapital: botConfig.paperInitialCapital ?? 100000,
     paperBalanceResetAt: botConfig.paperBalanceResetAt ?? 0,
   });
 

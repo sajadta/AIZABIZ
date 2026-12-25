@@ -64,7 +64,7 @@ app.post("/api/trading/order", requireTerminalAuth, async (req: Request, res: Re
           if (t.mode && t.mode !== "PAPER_TRADING") return false;
           if (balanceResetAt > 0 && t.closeTime) {
             const closeMs = new Date(t.closeTime).getTime();
-            if (Number.isFinite(closeMs) && closeMs > 0 && closeMs < balanceResetAt) return false;
+            if (Number.isFinite(closeMs) && closeMs > 0 && closeMs <= balanceResetAt) return false;
           }
           return true;
         })

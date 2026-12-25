@@ -52,7 +52,7 @@ export const useAccountMetrics = ({
   tradeHistory,
   orders,
   mode,
-  initialCapital = 10000,
+  initialCapital = 100000,
   paperBalanceResetAt = 0,
 }: UseAccountMetricsParams) => {
   const todayIst = getTodayIstDateString();

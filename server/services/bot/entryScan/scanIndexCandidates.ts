@@ -13,7 +13,6 @@ import {
   isPositionForIndex,
   lotSizeCache,
 } from '../../../lib/instruments';
-import {} from '../../../lib/optionTradeRules';
 import { loadIntradayCandles } from './intradayCandles';
 import { isStrikeChurnBlocked } from './strikeAntiChurn';
 import { getFiveYearRegime } from './fiveYearRegime';
@@ -31,6 +30,7 @@ import {
   buildCapitalShortfallLogMessage,
   shouldEmitThrottledLog,
 } from './scanVisibility';
+import { passesHigherTimeframeFilter } from '../../../../src/utils/indicators/signals/mtfTrend';
 
 const lastCapitalShortfallLogBySymbol: Record<string, number> = {};
 
@@ -287,10 +287,12 @@ export async function scanIndexCandidates(params: ScanIndexCandidatesParams): Pr
           signal.instrumentKey &&
           !String(signal.instrumentKey).includes('INDEX') &&
           (signal.signalType === 'BUY' || signal.signalType === 'SELL') &&
-          (signal.mtfConfirmation?.status === true ||
-            (signal.signalType === 'BUY'
-              ? signal.mtfConfirmation?.timeframe15m === 'BULLISH'
-              : signal.mtfConfirmation?.timeframe15m === 'BEARISH')) &&
+          passesHigherTimeframeFilter({
+            signalType: signal.signalType,
+            timeframe5m: signal.mtfConfirmation?.timeframe5m,
+            timeframe15m: signal.mtfConfirmation?.timeframe15m,
+            timeframe30m: signal.mtfConfirmation?.timeframe30m,
+          }) &&
           passesConfidenceGate
         ) {
           const optionSymbol = signal.symbol;

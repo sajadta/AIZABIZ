@@ -50,8 +50,9 @@ test('trailingLadder does not strangle high-premium SENSEX trades on tiny +2.5% 
   );
 });
 
-test('liveParameterAnalysis gives 4% breathing room on standalone seller-wall blips while trend stays intact', () => {
-  // Exact replay of Dec 21 NIFTY 25650 PE: 0.09x top-of-book seller blip with intact 1m trend & aligned underlying
+test('liveParameterAnalysis gives 6.5% breathing room on standalone seller-wall blips while trend stays intact', () => {
+  // Exact replay of Dec 21 NIFTY 25650 PE & Dec 23 BANKNIFTY 62500 CE:
+  // standalone top-of-book seller blip with intact 1m trend & aligned underlying
   const audit = evaluateLivePositionParameters({
     pos: {
       buyPrice: 115.7,
@@ -79,7 +80,45 @@ test('liveParameterAnalysis gives 4% breathing room on standalone seller-wall bl
     },
   });
   assert.equal(audit.regime, 'WALL_CAUTION');
-  assert.equal(audit.slTightenFactor, 0.96, 'unconfirmed seller blip must keep 4% breathing room');
+  assert.equal(
+    audit.slTightenFactor,
+    0.935,
+    'unconfirmed seller blip must keep 6.5% breathing room so winners are not choked early',
+  );
+
+  // When a 2nd confirmation arrives (e.g. near OI wall), SL must immediately tighten to 0.975
+  const confirmed = evaluateLivePositionParameters({
+    pos: {
+      buyPrice: 513.45,
+      symbol: 'BANKNIFTY 62500 CE',
+      entryDelta: 0.52,
+      entryIv: 15.0,
+      entryBidAskRatio: 1.1,
+    },
+    ltp: 562.8,
+    highestLtp: 562.8,
+    pnlPercent: 9.61,
+    tradeAgeSeconds: 116,
+    isCallOption: true,
+    isUnderlyingParametersReversing: false,
+    isOption1mTrendIntact: true,
+    isOptionClimaxReversal: false,
+    isOption1mBreakingDown: false,
+    liveChainMetrics: {
+      delta: 0.56,
+      iv: 15.2,
+      bidAskRatio: 0.35,
+      callWallStrike: 62550,
+      putWallStrike: 62000,
+      underlyingLtp: 62520,
+    },
+  });
+  assert.equal(confirmed.regime, 'WALL_CAUTION');
+  assert.equal(
+    confirmed.slTightenFactor,
+    0.975,
+    'confirmed seller wall + OI wall must tighten SL immediately to protect profit',
+  );
 });
 
 test('evaluateOptionExitRules enforces brokerage-aware NET risk cap instead of letting gross cap bleed extra brokerage', () => {
@@ -241,9 +280,8 @@ test('computeOptionStopLossPlan caps STANDARD max rupee loss at ₹390', () => {
   assert.ok(plan.optionSlPoints * plan.qty <= 390.5);
 });
 
-test('evaluateOptionExitRules triggers 3m stagnation time-stop cut on dead trades before full SL', () => {
-  // Exact replay of MIDCPNIFTY 14450 PE at 3m mark: peak +0.33%, weak 1m trend, net -₹260
-  const res = evaluateOptionExitRules({
+test('evaluateOptionExitRules triggers 7m stagnation time-stop cut only when underlying reverses and momentum breaks', () => {
+  const baseInput = {
     pos: { buyPrice: 104.95, symbol: 'MIDCPNIFTY 14450 PE' },
     ltp: 103.6,
     qty: 120,
@@ -263,8 +301,6 @@ test('evaluateOptionExitRules triggers 3m stagnation time-stop cut on dead trade
     isStaticSlConfirmed: false,
     isStaticSlBreachedNow: false,
     isInitialWiggleProtected: false,
-    tradeAgeSeconds: 185,
-    openedMs: Date.now() - 185_000,
     isShortPosition: false,
     isMicroDeployedOpt: false,
     isSmallCapitalSafeZone: false,
@@ -274,6 +310,23 @@ test('evaluateOptionExitRules triggers 3m stagnation time-stop cut on dead trade
     isUnderlyingParametersReversing: false,
     underlyingReversalDetails: '',
     isEodSquareOff: false,
+  };
+
+  // At 185s with no underlying reversal, hold and let the trade breathe
+  const earlyHold = evaluateOptionExitRules({
+    ...baseInput,
+    tradeAgeSeconds: 185,
+    openedMs: Date.now() - 185_000,
+  });
+  assert.equal(earlyHold.shouldSell, false, 'should not cut stagnation trades at 3m without reversal');
+
+  // At 425s (7m+) with underlying reversing and weak 1m trend, cut before full SL
+  const res = evaluateOptionExitRules({
+    ...baseInput,
+    tradeAgeSeconds: 425,
+    openedMs: Date.now() - 425_000,
+    isUnderlyingParametersReversing: true,
+    underlyingReversalDetails: 'Underlying turned bullish',
   });
   assert.equal(res.shouldSell, true);
   assert.match(res.sellReason, /\[STAGNATION TIME-STOP CUT\]/);
@@ -334,7 +387,7 @@ test('scoreStrikeCandidate penalizes >80% capital concentration on accounts <= �
   assert.ok(balanced.score > overConcentrated.score + 200);
 });
 
-test('trailingLadder gives Dec 21 SENSEX 83300 PE (+5.1% early spike) breathing room instead of choking at +₹0.53', () => {
+test('trailingLadder lets Dec 21 SENSEX 83300 PE (+5.1% spike) breathe at static SL below +6.5%/+₹350', () => {
   const sl = computeTrailingStopLadder({
     staticStopLossPrice: 429.15,
     isMicroDeployedOpt: false,
@@ -350,5 +403,204 @@ test('trailingLadder gives Dec 21 SENSEX 83300 PE (+5.1% early spike) breathing 
     isPeakExhaustion: true,
     dynamicPeakPullbackPct: 2.5,
   });
-  assert.equal(sl, 429.15, `expected runner to keep static SL 429.15 at +5.11% spike, got ${sl}`);
+  assert.equal(sl, 429.15, `expected static SL 429.15 below +6.5% so normal pullbacks do not choke rallies, got ${sl}`);
+});
+
+test('evaluateOptionExitRules does not let Rule 2 fire [SMART STOP HIT] on an unconfirmed 1-tick wick at static SL', () => {
+  // Exact replay of Dec 22 SENSEX 82900 PE: buy 395.05, static SL 375.55, 1-tick wick to 374.60
+  const res = evaluateOptionExitRules({
+    pos: { buyPrice: 395.05, symbol: 'SENSEX 82900 PE' },
+    ltp: 374.6,
+    qty: 20,
+    pnlPercent: -5.18,
+    peakLtp: 395.05,
+    peakGainPct: 0,
+    peakNetProfit: 0,
+    dropFromPeakPct: 5.18,
+    posPnL: -409,
+    posNetPnL: -492,
+    roundTripTax: 83,
+    staticStopLossPrice: 375.55,
+    dynamicStopLossPrice: 375.55,
+    minZeroLossPrice: 400.4,
+    maxAllowedRupeeLoss: 390,
+    forecastedMaxPrice: 520,
+    isStaticSlConfirmed: false,
+    isStaticSlBreachedNow: true,
+    isInitialWiggleProtected: true,
+    tradeAgeSeconds: 100,
+    openedMs: Date.now() - 100_000,
+    isShortPosition: false,
+    isMicroDeployedOpt: false,
+    isSmallCapitalSafeZone: false,
+    isOptionClimaxReversal: false,
+    isOption1mBreakingDown: false,
+    isOption1mTrendIntact: true,
+    isUnderlyingParametersReversing: false,
+    underlyingReversalDetails: '',
+    isEodSquareOff: false,
+  });
+  assert.equal(res.shouldSell, false, 'should wait for 3.5s breach confirmation instead of exiting on a 1-tick wick');
+});
+
+test('evaluateOptionExitRules holds unconfirmed 1-tick wick at netRiskCapExceeded and exits once confirmed or severe', () => {
+  // Exact replay of Dec 22 SENSEX 82800 PE: buy 380.25, 1-tick low 364.90 (gross -307, net -390)
+  const base = {
+    pos: { buyPrice: 380.25, symbol: 'SENSEX 82800 PE' },
+    ltp: 364.9,
+    qty: 20,
+    pnlPercent: -4.04,
+    peakLtp: 392.9,
+    peakGainPct: 3.33,
+    peakNetProfit: 169.27,
+    dropFromPeakPct: 7.13,
+    posPnL: -307,
+    posNetPnL: -390.5,
+    roundTripTax: 83.5,
+    staticStopLossPrice: 360.75,
+    dynamicStopLossPrice: 360.75,
+    minZeroLossPrice: 385.5,
+    maxAllowedRupeeLoss: 390,
+    forecastedMaxPrice: 494,
+    isStaticSlConfirmed: false,
+    isStaticSlBreachedNow: false,
+    isInitialWiggleProtected: false,
+    tradeAgeSeconds: 193,
+    openedMs: Date.now() - 193_000,
+    isShortPosition: false,
+    isMicroDeployedOpt: false,
+    isSmallCapitalSafeZone: false,
+    isOptionClimaxReversal: false,
+    isOption1mBreakingDown: false,
+    isOption1mTrendIntact: true,
+    isUnderlyingParametersReversing: false,
+    underlyingReversalDetails: '',
+    isEodSquareOff: false,
+  };
+  assert.equal(
+    evaluateOptionExitRules({ ...base, isNetRiskCapConfirmed: false }).shouldSell,
+    false,
+    'unconfirmed 1-tick low must not trigger net risk cap exit',
+  );
+  assert.equal(
+    evaluateOptionExitRules({ ...base, isNetRiskCapConfirmed: true }).shouldSell,
+    true,
+    'confirmed 3.5s breach must trigger net risk cap exit',
+  );
+  assert.equal(
+    evaluateOptionExitRules({ ...base, posPnL: -370, posNetPnL: -453.5, isNetRiskCapConfirmed: false }).shouldSell,
+    true,
+    'severe >=1.15x breach must bypass wait for capital safety',
+  );
+});
+
+test('evaluateOptionExitRules Rule 2 reports ratcheted buyPrice floor instead of static SL on soft cost-floor exit', () => {
+  const res = evaluateOptionExitRules({
+    pos: { buyPrice: 145.95, symbol: 'NIFTY 25400 PE' },
+    ltp: 145.9,
+    qty: 65,
+    pnlPercent: -0.03,
+    peakLtp: 152.5,
+    peakGainPct: 4.49,
+    peakNetProfit: 333,
+    dropFromPeakPct: 4.33,
+    posPnL: -3.25,
+    posNetPnL: -95.8,
+    roundTripTax: 92.55,
+    staticStopLossPrice: 139.95,
+    dynamicStopLossPrice: 145.95,
+    minZeroLossPrice: 147.8,
+    maxAllowedRupeeLoss: 390,
+    forecastedMaxPrice: 186.8,
+    isStaticSlConfirmed: false,
+    isStaticSlBreachedNow: false,
+    isInitialWiggleProtected: false,
+    tradeAgeSeconds: 180,
+    openedMs: Date.now() - 180_000,
+    isShortPosition: false,
+    isMicroDeployedOpt: false,
+    isSmallCapitalSafeZone: false,
+    isOptionClimaxReversal: false,
+    isOption1mBreakingDown: false,
+    isOption1mTrendIntact: true,
+    isUnderlyingParametersReversing: false,
+    underlyingReversalDetails: '',
+    isEodSquareOff: false,
+  });
+  assert.equal(res.shouldSell, true);
+  assert.match(res.sellReason, /0\.00%/, `expected 0.00% cost-floor exit reason, got: ${res.sellReason}`);
+});
+
+test('evaluateOptionExitRules lets intact ₹1L rallies run past small rupee peaks and 18m consolidation', () => {
+  // Rule 3: ₹1L account (maxAllowedRupeeLoss = 1800), peakNet = +₹2,600 (~1.44R, +14% gain),
+  // 7.6% healthy pullback while underlying & 1m trend remain fully intact -> HOLD!
+  const rallyHold = evaluateOptionExitRules({
+    pos: { buyPrice: 100, symbol: 'NIFTY 25300 PE' },
+    ltp: 106,
+    qty: 195,
+    pnlPercent: 6.0,
+    peakLtp: 114.8,
+    peakGainPct: 14.8,
+    peakNetProfit: 2740,
+    dropFromPeakPct: 7.67,
+    dynamicPeakPullbackPct: 2.5,
+    posPnL: 1170,
+    posNetPnL: 1020,
+    roundTripTax: 150,
+    staticStopLossPrice: 90.77,
+    dynamicStopLossPrice: 102.0,
+    minZeroLossPrice: 101.0,
+    maxAllowedRupeeLoss: 1800,
+    forecastedMaxPrice: 145,
+    isStaticSlConfirmed: false,
+    isStaticSlBreachedNow: false,
+    isInitialWiggleProtected: false,
+    tradeAgeSeconds: 240,
+    openedMs: Date.now() - 240_000,
+    isShortPosition: false,
+    isMicroDeployedOpt: false,
+    isSmallCapitalSafeZone: false,
+    isOptionClimaxReversal: false,
+    isOption1mBreakingDown: false,
+    isOption1mTrendIntact: true,
+    isUnderlyingParametersReversing: false,
+    underlyingReversalDetails: '',
+    isEodSquareOff: false,
+  });
+  assert.equal(rallyHold.shouldSell, false, 'Rule 3 must not harvest a healthy pullback while rally trend is intact');
+
+  // Rule 6: Held 20m in profit on non-0DTE day while underlying & 1m trend remain intact -> HOLD!
+  const stagHold = evaluateOptionExitRules({
+    pos: { buyPrice: 100, symbol: 'NIFTY 25300 PE', expiryDate: '2099-12-31' },
+    ltp: 103.5,
+    qty: 130,
+    pnlPercent: 3.5,
+    peakLtp: 103.8,
+    peakGainPct: 3.8,
+    peakNetProfit: 390,
+    dropFromPeakPct: 0.3,
+    posPnL: 455,
+    posNetPnL: 340,
+    roundTripTax: 115,
+    staticStopLossPrice: 86.15,
+    dynamicStopLossPrice: 86.15,
+    minZeroLossPrice: 101.2,
+    maxAllowedRupeeLoss: 1800,
+    forecastedMaxPrice: 140,
+    isStaticSlConfirmed: false,
+    isStaticSlBreachedNow: false,
+    isInitialWiggleProtected: false,
+    tradeAgeSeconds: 1200,
+    openedMs: Date.now() - 1_200_000,
+    isShortPosition: false,
+    isMicroDeployedOpt: false,
+    isSmallCapitalSafeZone: false,
+    isOptionClimaxReversal: false,
+    isOption1mBreakingDown: false,
+    isOption1mTrendIntact: true,
+    isUnderlyingParametersReversing: false,
+    underlyingReversalDetails: '',
+    isEodSquareOff: false,
+  });
+  assert.equal(stagHold.shouldSell, false, 'Rule 6 must not close non-0DTE trade while trend remains intact');
 });

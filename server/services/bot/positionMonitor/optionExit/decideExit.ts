@@ -2,7 +2,7 @@
 // trailing ladders, theta stagnation and maximum-runway harvest rules.
 import { botConfig, botLogs, livePositionStateTracker } from '../../../../state';
 import { detectUnderlyingReversal, isCallOptionSymbol } from '../underlyingReversal';
-import { evaluateOptionTrend } from '../optionTrend';
+import { evaluateOptionTrend, findPriorOptionResistanceHigh } from '../optionTrend';
 import { computeTrailingStopLadder } from '../trailingLadder';
 import { resolveOptionPositionAccounting } from './positionAccounting';
 import { buildLiveTrajectoryRadar } from './liveTrajectoryRadar';
@@ -168,10 +168,16 @@ export async function decideOptionExit(
     (!isCallOption && (corpScoreNow >= 30 || macroNow === 'BULLISH'));
 
   // Genuine Peak Inflection & Top Alert:
-  // Triggers once trade reaches >= 7.5% peak gain (or >=₹350 peak net profit) AND sees climax wick,
+  // Triggers once trade reaches >= 10.5% peak gain (or >=1.15R net profit) AND sees climax wick,
   // underlying reversal, or extreme exhaustion — tightening trailing SL tightly right underneath peak.
+  const inflectionNetTrigger = isMicroDeployedOpt
+    ? 150
+    : Math.max(450, Math.round(maxAllowedRupeeLoss * 1.15));
+  const exhaustionGateNetTrigger = isMicroDeployedOpt
+    ? 180
+    : Math.max(550, Math.round(maxAllowedRupeeLoss * 1.35));
   const isPeakInflectionAlert =
-    (peakGainPct >= 7.5 || peakNetProfit >= (isMicroDeployedOpt ? 150 : 350)) &&
+    (peakGainPct >= 10.5 || peakNetProfit >= inflectionNetTrigger) &&
     netCurrentPoints > 0 &&
     ((isOptionClimaxReversal &&
       (isUnderlyingParametersReversing ||
@@ -199,15 +205,44 @@ export async function decideOptionExit(
     minZeroLossPrice,
     isPeakExhaustion:
       isPeakInflectionAlert ||
-      ((peakGainPct >= 10.0 || peakNetProfit >= (isMicroDeployedOpt ? 180 : 400)) &&
+      ((peakGainPct >= 14.0 || peakNetProfit >= exhaustionGateNetTrigger) &&
         isOptionClimaxReversal),
     dynamicPeakPullbackPct,
+    maxAllowedRupeeLoss,
   });
   let parameterTightenedStop = candidateStopLoss;
-  if (liveParameterAudit.shouldTightenSl && netCurrentPoints > 0) {
+  // Do not let minor early parameter cautions (e.g. +6% intraday wiggle) bypass the trailing
+  // ladder and choke rallies prematurely; only tighten early on a genuine PARAMETER_REVERSAL
+  // with underlying flip, or once the trade has already cleared >= 9% / >= 1.0R net profit.
+  const canApplyParamSlTighten =
+    peakGainPct >= 9.0 ||
+    (maxAllowedRupeeLoss > 0 && peakNetProfit >= maxAllowedRupeeLoss) ||
+    (liveParameterAudit.regime === 'PARAMETER_REVERSAL' && isUnderlyingParametersReversing);
+  if (liveParameterAudit.shouldTightenSl && netCurrentPoints > 0 && canApplyParamSlTighten) {
     const paramSl = Number((peakLtp * liveParameterAudit.slTightenFactor).toFixed(2));
     if (paramSl >= minZeroLossPrice) {
       parameterTightenedStop = Math.max(parameterTightenedStop, paramSl);
+    }
+  }
+
+  // Option Prior-High Resistance (Double-Top) Profit Lock:
+  // Only engage after a meaningful move (>=8.0% or >=1.25R net profit) so early +5%..+6.7%
+  // winners aren't strangled right before breaking out into +15%..+50% rallies, while preserving
+  // tight double-top protection (e.g. NIFTY 25500 PE at +8.16% hitting ₹221.50 wall).
+  const priorOptionResistanceHigh = findPriorOptionResistanceHigh(optCandlesActive, pos.buyPrice);
+  const wallLockNetTrigger = isMicroDeployedOpt
+    ? 150
+    : Math.max(450, Math.round(maxAllowedRupeeLoss * 1.25));
+  const isTestingPriorResistanceWall =
+    priorOptionResistanceHigh > 0 &&
+    peakLtp >= priorOptionResistanceHigh * 0.99 &&
+    peakLtp <= priorOptionResistanceHigh * 1.02 &&
+    (peakGainPct >= 8.0 || peakNetProfit >= wallLockNetTrigger) &&
+    netCurrentPoints > 0;
+  if (isTestingPriorResistanceWall) {
+    const wallLockSl = Number((peakLtp * 0.985).toFixed(2));
+    if (wallLockSl >= minZeroLossPrice) {
+      parameterTightenedStop = Math.max(parameterTightenedStop, wallLockSl);
     }
   }
   const previousLockedStop = Number(
@@ -242,6 +277,25 @@ export async function decideOptionExit(
     maxAllowedRupeeLoss,
   });
 
+  // 3.5s anti-wick confirmation for brokerage-aware net rupee risk cap (immediate exit if <= -1.15x cap or underlying reversing)
+  let isNetRiskCapConfirmed = false;
+  if (roundTripTax > 0 && posNetPnL <= -maxAllowedRupeeLoss) {
+    const netCapBreachStart = Number(pos._netCapBreachAtMs || trackerObj?._netCapBreachAtMs || 0);
+    if (netCapBreachStart <= 0) {
+      pos._netCapBreachAtMs = Date.now();
+      if (trackerObj) trackerObj._netCapBreachAtMs = pos._netCapBreachAtMs;
+    } else if (
+      Date.now() - netCapBreachStart >= 3500 ||
+      isUnderlyingParametersReversing ||
+      posNetPnL <= -maxAllowedRupeeLoss * 1.15
+    ) {
+      isNetRiskCapConfirmed = true;
+    }
+  } else {
+    pos._netCapBreachAtMs = 0;
+    if (trackerObj) trackerObj._netCapBreachAtMs = 0;
+  }
+
   const exitRules = evaluateOptionExitRules({
     pos,
     ltp,
@@ -262,6 +316,7 @@ export async function decideOptionExit(
     forecastedMaxPrice,
     isStaticSlConfirmed,
     isStaticSlBreachedNow,
+    isNetRiskCapConfirmed,
     isInitialWiggleProtected,
     tradeAgeSeconds,
     openedMs,
@@ -299,6 +354,7 @@ export async function decideOptionExit(
     protectedNetFloor: protectedNetFloorRupees,
     isUnderlyingParametersReversing,
     isOption1mTrendIntact,
+    trendTimeframe: optionTrend.timeframeUsed,
     isPeakInflectionAlert,
     hasReachedForecastTarget,
     posPnL,

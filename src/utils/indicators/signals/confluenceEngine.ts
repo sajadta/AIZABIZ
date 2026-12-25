@@ -37,6 +37,7 @@ export interface ConfluenceEngineResult {
   rvol: number;
   tf5m: 'BULLISH' | 'NEUTRAL' | 'BEARISH';
   tf15m: 'BULLISH' | 'NEUTRAL' | 'BEARISH';
+  tf30m: 'BULLISH' | 'NEUTRAL' | 'BEARISH';
   detectedPatternEn: string;
   detectedPatternMl: string;
   chartStructureEn: string;
@@ -129,10 +130,16 @@ export function runConfluenceEngine(params: ConfluenceEngineParams): ConfluenceE
 
   const tf5m = buildMtfTrend(candles, currentLtp, 5);
   const tf15m = buildMtfTrend(candles, currentLtp, 15);
+  const tf30m = buildMtfTrend(candles, currentLtp, 30);
   if (tf5m === 'BULLISH' && tf15m === 'BULLISH') bullishPoints += 18;
   else if (tf5m === 'BEARISH' && tf15m === 'BEARISH') bearishPoints += 18;
   else if (tf5m === 'BULLISH' && tf15m !== 'BEARISH') bullishPoints += 8;
   else if (tf5m === 'BEARISH' && tf15m !== 'BULLISH') bearishPoints += 8;
+
+  if (tf15m === 'BULLISH' && tf30m === 'BULLISH') bullishPoints += 10;
+  else if (tf15m === 'BEARISH' && tf30m === 'BEARISH') bearishPoints += 10;
+  if (tf30m === 'BEARISH') bullishPoints = Math.max(0, bullishPoints - 12);
+  if (tf30m === 'BULLISH') bearishPoints = Math.max(0, bearishPoints - 12);
 
   const {
     swingHighs,
@@ -233,6 +240,7 @@ export function runConfluenceEngine(params: ConfluenceEngineParams): ConfluenceE
     rvol,
     tf5m,
     tf15m,
+    tf30m,
     corpScore,
     bullishPoints,
     bearishPoints,
@@ -268,6 +276,7 @@ export function runConfluenceEngine(params: ConfluenceEngineParams): ConfluenceE
     rvol,
     tf5m,
     tf15m,
+    tf30m,
     detectedPatternEn,
     detectedPatternMl,
     chartStructureEn,

@@ -235,3 +235,126 @@ test('evaluateOptionEntrySetup allows clean breakout at candle high while blocki
   assert.equal(verticalSpikeChase.baseOk, false);
 });
 
+test('scoreStrikeCandidate favors low-drag liquid ATM contract over cheap high-drag lottery strike', () => {
+  const sensexAtm = scoreStrikeCandidate({
+    ...base,
+    ltp: 439,
+    absDelta: 0.5,
+    effectiveCapital: 9784,
+    totalRequiredWithBrokerage: 8860,
+    strikeBrokerageDragPct: 0.009,
+    expectedNetProfit: 1400,
+    roiPotentialPct: 20,
+  });
+  const cheapLottery = scoreStrikeCandidate({
+    ...base,
+    ltp: 29.2,
+    absDelta: 0.28,
+    effectiveCapital: 9784,
+    totalRequiredWithBrokerage: 1974,
+    strikeBrokerageDragPct: 0.04,
+    expectedNetProfit: 380,
+    roiPotentialPct: 20,
+  });
+  assert.ok(
+    sensexAtm.score > cheapLottery.score + 200,
+    `low-drag ATM (${sensexAtm.score}) should strongly outscore cheap high-drag strike (${cheapLottery.score})`,
+  );
+});
+
+test('scoreStrikeCandidate prefers NIFTY sweet-spot (7.1% SL room) over SENSEX whipsaw-tight lot (4.4% SL room)', () => {
+  const niftySweetSpot = scoreStrikeCandidate({
+    ...base,
+    ltp: 85,
+    absDelta: 0.5,
+    effectiveCapital: 9784,
+    totalRequiredWithBrokerage: 5525,
+    strikeBrokerageDragPct: 0.014,
+    expectedNetProfit: 950,
+    roiPotentialPct: 20,
+  });
+  const sensexTightSl = scoreStrikeCandidate({
+    ...base,
+    ltp: 439,
+    absDelta: 0.5,
+    effectiveCapital: 9784,
+    totalRequiredWithBrokerage: 8860,
+    strikeBrokerageDragPct: 0.009,
+    expectedNetProfit: 1400,
+    roiPotentialPct: 20,
+  });
+  assert.ok(
+    niftySweetSpot.score > sensexTightSl.score + 200,
+    `NIFTY sweet spot (${niftySweetSpot.score}) should beat tight-SL SENSEX (${sensexTightSl.score})`,
+  );
+});
+
+test('evaluateCandidateCosting hard-blocks oversized 1-lot trades with under 6.0% SL room on <= ₹25,000 accounts', () => {
+  const baseParams = {
+    signal: {
+      indicators: { rvol: 1.2 },
+      institutionalQuantAnalysis: { atr14: 28, nearestResistance: 14600, nearestSupport: 14000 },
+    },
+    isBullish: false,
+    liveLtp: 14280,
+    compactCapCeiling: 20000,
+    effectiveCapital: 20000,
+    tierCfg: {
+      ...tierCfg,
+      getMinReqNetProfit: () => 250,
+    },
+    calcEntryAffordableLots: () => 1,
+    momentumOk: true,
+    callWallStrike: 14600,
+    putWallStrike: 13900,
+    expiryDate: '2026-12-29',
+  };
+  const healthyCand = { delta: -0.5, gamma: 0.0014, theta: -8, iv: 18, bidAskRatio: 1.25 };
+
+  // Dec 23 MIDCPNIFTY 14275 PE replay: 120 qty * ₹119.95 = ₹14,394 -> ₹390 / ₹14,498 = 2.69% SL room -> BLOCK
+  assert.equal(
+    evaluateCandidateCosting({
+      ...baseParams,
+      liveOptLtp: 119.95,
+      lotSz: 120,
+      cand: { ...healthyCand, strikePrice: 14275 },
+    }),
+    false,
+  );
+
+  // Mid-band oversized lot: 20 qty * ₹340 = ₹6,800 -> ~5.67% SL room (<6.0%) -> BLOCK
+  assert.equal(
+    evaluateCandidateCosting({
+      ...baseParams,
+      signal: {
+        indicators: { rvol: 1.2 },
+        institutionalQuantAnalysis: { atr14: 60, nearestResistance: 83600, nearestSupport: 81600 },
+      },
+      liveLtp: 82600,
+      liveOptLtp: 340,
+      lotSz: 20,
+      callWallStrike: 83600,
+      putWallStrike: 81600,
+      cand: { ...healthyCand, strikePrice: 82600 },
+    }),
+    false,
+  );
+
+  // Healthy NIFTY 1-lot: 65 qty * ₹90 = ₹5,850 -> ₹390 / ₹5,930 = 6.58% SL room -> PASS
+  assert.equal(
+    evaluateCandidateCosting({
+      ...baseParams,
+      signal: {
+        indicators: { rvol: 1.2 },
+        institutionalQuantAnalysis: { atr14: 28, nearestResistance: 25900, nearestSupport: 25000 },
+      },
+      liveLtp: 25500,
+      liveOptLtp: 90,
+      lotSz: 65,
+      callWallStrike: 25900,
+      putWallStrike: 25000,
+      cand: { ...healthyCand, strikePrice: 25500 },
+    }),
+    true,
+  );
+});

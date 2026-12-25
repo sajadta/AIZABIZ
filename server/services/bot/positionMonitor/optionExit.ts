@@ -132,6 +132,39 @@ export async function monitorOptionPosition(
   const ltp = Number(pos.currentLTP || pos.buyPrice);
   pos.highestLTP = Math.max(pos.highestLTP || pos.buyPrice, ltp);
 
+  // Keep Greeks (Delta, Gamma, Theta, IV), OI Change, and OI Walls LIVE during the rally
+  // and before exit — even after the underlying signal turns HOLD (when selectOptionStrike stops running).
+  if (token && pos.instrumentKey && pos.expiryDate) {
+    const chainUnderlyingKey =
+      pos.underlyingInstrumentKey || getUnderlyingOptionInstrumentKey(String(pos.symbol || ''));
+    const chainCacheKey = chainUnderlyingKey ? `${chainUnderlyingKey}_${pos.expiryDate}` : '';
+    const cachedChain = chainCacheKey ? optionChainCache[chainCacheKey] : undefined;
+    if (chainCacheKey && (!cachedChain || Date.now() - (cachedChain.timestamp || 0) > 12_000)) {
+      try {
+        const chJson: any = await resilientFetchJson(
+          `https://api.upstox.com/v2/option/chain?instrument_key=${encodeURIComponent(chainUnderlyingKey)}&expiry_date=${encodeURIComponent(String(pos.expiryDate).slice(0, 10))}`,
+          {
+            headers: {
+              Authorization: `Bearer ${token}`,
+              Accept: 'application/json',
+              'Api-Version': '2.0',
+            },
+          },
+          0,
+          3500,
+        );
+        if (chJson?.data && Array.isArray(chJson.data) && chJson.data.length > 0) {
+          optionChainCache[chainCacheKey] = {
+            timestamp: Date.now(),
+            data: chJson,
+          };
+        }
+      } catch {
+        // Keep previous cache on transient error
+      }
+    }
+  }
+
   const liveChainMetrics = extractLiveChainMetricsForPosition(
     pos,
     quoteObj,

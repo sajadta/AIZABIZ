@@ -48,7 +48,7 @@ export async function executeLiveEntry({
     const orderJson = await placeUpstoxOrderIpv4(
       {
         quantity: cand.targetQuantity,
-        product: cand.isEquityTrade ? 'D' : 'D',
+        product: 'D',
         validity: 'DAY',
         price: cand.execOrderType === 'LIMIT' ? cand.limitPriceWithSlippageGuard : 0,
         tag: cand.isEquityTrade

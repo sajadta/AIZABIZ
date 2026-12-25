@@ -82,6 +82,7 @@ export interface MultiIndexAlphaItem {
   exchange: 'NSE' | 'BSE';
   spotLtp: number;
   trend15m: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+  trend30m?: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
   trend5m: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
   signalType: 'BUY' | 'SELL' | 'HOLD';
   confidenceScore: number;

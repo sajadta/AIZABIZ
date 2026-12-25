@@ -124,9 +124,13 @@ export const QuantCockpit: React.FC<QuantCockpitProps> = ({
               {language === 'ml' ? 'സർക്യൂട്ട് ബ്രേക്കർ:' : 'Circuit Breaker:'}
             </span>
             <span
-              className={`font-mono font-bold ${botConfig.dailyLossLocked ? 'text-rose-400 animate-pulse' : 'text-emerald-400'}`}
+              className={`font-mono font-bold ${botConfig.dailyLossLocked ? 'text-rose-400 animate-pulse' : 'text-amber-400'}`}
             >
-              {botConfig.dailyLossLocked ? 'LOCKED' : 'ARMED (Safe)'}
+              {botConfig.dailyLossLocked
+                ? 'LOCKED'
+                : language === 'ml'
+                  ? 'BYPASSED (ഓഫ്)'
+                  : 'BYPASSED'}
             </span>
           </div>
         </div>

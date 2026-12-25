@@ -69,7 +69,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
   setIsOnboardingOpen,
   isTerminalLocked,
   setIsTerminalLocked,
-  paperAccountBalance = 10000,
+  paperAccountBalance = 100000,
 }) => (
   <>
     <OrderModal

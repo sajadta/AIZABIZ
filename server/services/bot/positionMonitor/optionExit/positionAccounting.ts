@@ -47,7 +47,12 @@ export async function resolveOptionPositionAccounting(
   const isSmallCapitalSafeZone = liveOrPaperCapital <= 4000;
 
   const { qty, isMicroDeployedOpt, staticStopLossPrice, maxAllowedRupeeLoss } =
-    computeOptionStopLossPlan(pos.buyPrice, pos.quantity, botConfig.stopLossPercent);
+    computeOptionStopLossPlan(
+      pos.buyPrice,
+      pos.quantity,
+      botConfig.stopLossPercent,
+      liveOrPaperCapital,
+    );
 
   // 1. DYNAMIC TREND-RIDING & TARGET-RUNWAY MAXIMUM PROFIT ENGINE
   const posPnL = (ltp - pos.buyPrice) * qty;

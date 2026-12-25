@@ -26,7 +26,7 @@ import { registerMarketRoutes } from "./server/routes/market";
 import { registerBotRoutes } from "./server/routes/bot";
 import { registerRealtimeRoutes } from "./server/realtime";
 
-dotenv.config();
+dotenv.config({ quiet: true });
 
 const app = express();
 app.use(compression({ level: 6, threshold: 512 }));
