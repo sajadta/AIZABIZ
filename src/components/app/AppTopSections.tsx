@@ -21,23 +21,47 @@ export const AppTopSections: React.FC<AppTopSectionsProps> = ({
   marketSession,
 }) => (
   <>
+    {/* Mobile-only compact Holiday Banner (since the full ribbon is desktop-only) */}
+    {!marketSession.isMarketOpen &&
+      (marketSession.phaseCode === 'HOLIDAY_CLOSED' || marketSession.phase === 'CLOSED_HOLIDAY') && (
+        <div className="sm:hidden w-full px-3 py-1.5 bg-amber-950/80 border-b border-amber-500/40 text-amber-200 text-[11px] font-bold flex items-center justify-between gap-2 shrink-0">
+          <span className="truncate">
+            {language === 'ml' ? marketSession.labelMl : marketSession.labelEn}
+          </span>
+          <span className="text-[10px] font-mono text-amber-300 shrink-0">
+            {marketSession.istTimeFormatted}
+          </span>
+        </div>
+      )}
+
     {/* 1.1 UNIFIED LIVE TERMINAL RIBBON (Market Timing, Feed Status & Alert Controls - Desktop Only) */}
     <div className="hidden sm:flex w-full px-2 sm:px-4 py-1 text-[11px] font-mono items-center justify-between gap-2 border-b shrink-0 bg-[#070b14]/95 border-slate-800/80 text-slate-300 overflow-x-auto no-scrollbar shadow-inner">
       {/* Left: Feed Status & IST Clock */}
       <div className="flex items-center gap-2 shrink-0">
         <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-slate-900/90 border border-slate-800 text-[10px]">
           <span className="flex h-2 w-2 relative shrink-0">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 bg-emerald-400"></span>
-            <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+            {marketSession.isMarketOpen ? (
+              <>
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 bg-emerald-400"></span>
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+              </>
+            ) : (
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500"></span>
+            )}
           </span>
           <span className="font-bold text-slate-200 font-sans">
-            {apiConfig.isConnected
+            {!marketSession.isMarketOpen &&
+            (marketSession.phaseCode === 'HOLIDAY_CLOSED' || marketSession.phase === 'CLOSED_HOLIDAY')
               ? language === 'ml'
-                ? 'UPSTOX ലൈവ്'
-                : 'UPSTOX LIVE'
-              : language === 'ml'
-                ? 'NSE/BSE ലൈവ്'
-                : 'NSE/BSE LIVE'}
+                ? 'NSE/BSE അവധി'
+                : 'NSE/BSE HOLIDAY'
+              : apiConfig.isConnected
+                ? language === 'ml'
+                  ? 'UPSTOX ലൈവ്'
+                  : 'UPSTOX LIVE'
+                : language === 'ml'
+                  ? 'NSE/BSE ലൈവ്'
+                  : 'NSE/BSE LIVE'}
           </span>
         </div>
 
@@ -59,7 +83,7 @@ export const AppTopSections: React.FC<AppTopSectionsProps> = ({
           {language === 'ml' ? marketSession.labelMl : marketSession.labelEn}
         </span>
         <span className="hidden sm:inline-flex px-2 py-0.5 rounded-lg bg-indigo-950/60 border border-indigo-500/30 text-indigo-300 font-mono">
-          ⏳ {marketSession.countdownLabelMl}
+          ⏳ {language === 'ml' ? marketSession.countdownLabelMl : marketSession.countdownLabelEn}
         </span>
       </div>
 

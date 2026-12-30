@@ -134,14 +134,20 @@ export async function sizeOptionEntry(
     // Scale lots proportionally as account capital grows (e.g. ₹50k -> 2, ₹1L -> 4, ₹2L -> 8, max 10),
     // AND cap lots so total notional always keeps >= 7.5% SL breathing room inside the 1.8% risk cap.
     const capitalScaledMaxLots = Math.min(10, Math.max(2, Math.floor(effectiveCapital / 25000)));
-    const accountRiskCap =
+    const baseAccountRiskCap =
       effectiveCapital > 30000
         ? Math.max(390, Math.min(18000, Math.round(effectiveCapital * 0.018)))
         : 390;
+    const isHighBetaMidcap =
+      idx.symbol.toUpperCase().includes('MIDCP') || optionSymbol.toUpperCase().includes('MIDCP');
+    const effectiveRiskCapForIndex =
+      !isOptionSellingEntry && isHighBetaMidcap
+        ? Math.max(390, Math.round(baseAccountRiskCap * 0.55))
+        : baseAccountRiskCap;
     const oneLotNotional = optionPrice * lotSize;
     const maxLotsForHealthySl =
       !isOptionSellingEntry && oneLotNotional > 0
-        ? Math.max(1, Math.floor(accountRiskCap / (oneLotNotional * 0.075)))
+        ? Math.max(1, Math.floor(effectiveRiskCapForIndex / (oneLotNotional * 0.075)))
         : capitalScaledMaxLots;
     affordableLots = Math.min(affordableLots, capitalScaledMaxLots, maxLotsForHealthySl);
   } else {

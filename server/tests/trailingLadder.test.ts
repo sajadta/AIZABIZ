@@ -90,6 +90,7 @@ test('computeTrailingStopLadder uses rupee peakNetProfit to ratchet high-premium
     peakLtp: 428.7,
     breakEvenWithBrokerage: 398.5,
     minZeroLossPrice: 401.0,
+    maxAllowedRupeeLoss: 650,
   });
   assert.ok(
     highPremiumSl >= 412,
@@ -130,7 +131,7 @@ test('computeTrailingStopLadder lifts stop to entry buyPrice only after +6.5% & 
   });
   assert.equal(sensexEarly, 351.82, 'SENSEX 82700 PE should keep static SL below +6.5%/+₹350');
 
-  // Once it reaches +6.8% & +₹380 net, soft cost floor lifts SL to entry buyPrice
+  // Once it reaches +6.8% & +₹380 net (~0.58R on ₹650 risk), soft cost floor lifts SL to entry buyPrice
   const niftyCostFloor = computeTrailingStopLadder({
     staticStopLossPrice: 128.44,
     isMicroDeployedOpt: false,
@@ -143,8 +144,9 @@ test('computeTrailingStopLadder lifts stop to entry buyPrice only after +6.5% & 
     peakLtp: 155.88,
     breakEvenWithBrokerage: 147.3,
     minZeroLossPrice: 148.5,
+    maxAllowedRupeeLoss: 650,
   });
-  assert.equal(niftyCostFloor, 145.95, 'NIFTY 25400 PE should lock soft cost floor at entry buyPrice after +6.8%/+₹380');
+  assert.equal(niftyCostFloor, 145.95, 'NIFTY 25400 PE should lock soft cost floor at entry buyPrice after +6.8%/+0.58R');
 });
 
 test('computeTrailingStopLadder avoids premature Tier-0 breakeven+brokerage choke before +10.0% / +₹500', () => {
@@ -164,7 +166,7 @@ test('computeTrailingStopLadder avoids premature Tier-0 breakeven+brokerage chok
   });
   assert.equal(early, 94.6, 'should hold static SL (94.60) below +6.5% / +₹350');
 
-  // At +7.2% / +₹390 net, holds entry cost floor instead of choking at breakeven+brokerage
+  // At +7.2% / +₹390 net (~0.60R on ₹650 risk), holds entry cost floor instead of choking at breakeven+brokerage
   const costFloor = computeTrailingStopLadder({
     staticStopLossPrice: 94.6,
     isMicroDeployedOpt: false,
@@ -177,6 +179,7 @@ test('computeTrailingStopLadder avoids premature Tier-0 breakeven+brokerage chok
     peakLtp: 115.24,
     breakEvenWithBrokerage: 108.86,
     minZeroLossPrice: 109.5,
+    maxAllowedRupeeLoss: 650,
   });
   assert.equal(costFloor, 107.5, 'should hold entry cost floor (107.50) instead of choking at 108.86');
 
@@ -193,6 +196,7 @@ test('computeTrailingStopLadder avoids premature Tier-0 breakeven+brokerage chok
     peakLtp: 118.5,
     breakEvenWithBrokerage: 108.86,
     minZeroLossPrice: 109.5,
+    maxAllowedRupeeLoss: 650,
   });
   assert.ok(locked >= 109.5, `expected Tier-0/1 lock >= 109.50 at +10.2%, got ${locked}`);
 });
@@ -234,3 +238,57 @@ test('computeTrailingStopLadder protects Dec 24 MIDCPNIFTY 14275 PE (+0.91R peak
   });
   assert.equal(bankniftySl, 491.29, 'BANKNIFTY +6.3% (1.44R) must lock breakeven+brok (491.29) instead of premature 72% choke at 512.04');
 });
+
+test('computeTrailingStopLadder prevents 71-85s MIDCPNIFTY runner choke at +7.7% to +8.3% while keeping zero-loss protection', () => {
+  // Dec 28 MIDCPNIFTY 14175 CE: buy=77.95, peak=84.45 (+8.34%, peakNet=+₹1,450), maxAllowedRupeeLoss=1800
+  const midcapCeSl = computeTrailingStopLadder({
+    staticStopLossPrice: 70.45,
+    isMicroDeployedOpt: false,
+    avgOptionAtr: 2.0,
+    ltp: 82.0,
+    buyPrice: 77.95,
+    posNetPnL: 850,
+    peakNetProfit: 1450,
+    peakGainPct: 8.34,
+    peakLtp: 84.45,
+    breakEvenWithBrokerage: 78.45,
+    minZeroLossPrice: 78.6,
+    maxAllowedRupeeLoss: 1800,
+  });
+  assert.equal(midcapCeSl, 78.6, 'MIDCPNIFTY CE at +8.34% must hold loose zero-loss floor (78.60) instead of tight ratchet choke at 81.14');
+
+  // Dec 28 MIDCPNIFTY 14175 PE: buy=75.15, peak=80.90 (+7.65%, peakNet=+₹1,266), maxAllowedRupeeLoss=1800
+  const midcapPeSl = computeTrailingStopLadder({
+    staticStopLossPrice: 67.65,
+    isMicroDeployedOpt: false,
+    avgOptionAtr: 2.0,
+    ltp: 79.0,
+    buyPrice: 75.15,
+    posNetPnL: 800,
+    peakNetProfit: 1266,
+    peakGainPct: 7.65,
+    peakLtp: 80.9,
+    breakEvenWithBrokerage: 75.65,
+    minZeroLossPrice: 75.78,
+    maxAllowedRupeeLoss: 1800,
+  });
+  assert.equal(midcapPeSl, 75.78, 'MIDCPNIFTY PE at +7.65% must hold loose zero-loss floor (75.78) without tight ratchet');
+
+  // Once it reaches +10.2%, tight profit ratchet engages to lock real runner gains
+  const midcapLocked = computeTrailingStopLadder({
+    staticStopLossPrice: 70.45,
+    isMicroDeployedOpt: false,
+    avgOptionAtr: 2.0,
+    ltp: 85.9,
+    buyPrice: 77.95,
+    posNetPnL: 1800,
+    peakNetProfit: 1800,
+    peakGainPct: 10.2,
+    peakLtp: 85.9,
+    breakEvenWithBrokerage: 78.45,
+    minZeroLossPrice: 78.6,
+    maxAllowedRupeeLoss: 1800,
+  });
+  assert.ok(midcapLocked >= 81.0, `expected profit ratchet >= 81.0 at +10.2%, got ${midcapLocked}`);
+});
+

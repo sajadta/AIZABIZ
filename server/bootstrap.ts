@@ -39,8 +39,42 @@ export async function bootstrap(app: express.Application, port: number) {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), "dist");
-    app.use(express.static(distPath, { maxAge: "30d", dotfiles: "allow" }));
+    const NO_CACHE_FILES = new Set([
+      "index.html",
+      "sw.js",
+      "registerSW.js",
+      "manifest.webmanifest",
+      "manifest.json",
+    ]);
+    app.use(
+      express.static(distPath, {
+        dotfiles: "allow",
+        setHeaders: (res, filePath) => {
+          const base = path.basename(filePath);
+          if (NO_CACHE_FILES.has(base)) {
+            res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+            res.setHeader("Pragma", "no-cache");
+            res.setHeader("Expires", "0");
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader("Cache-Control", "public, max-age=2592000, immutable");
+          } else {
+            res.setHeader("Cache-Control", "public, max-age=86400");
+          }
+        },
+      }),
+    );
     app.get("*", (req: Request, res: Response) => {
+      const reqPath = (req.path || "").toLowerCase();
+      if (
+        reqPath.startsWith("/api/") ||
+        reqPath.startsWith("/assets/") ||
+        /\.(?:js|mjs|css|map|png|jpg|jpeg|svg|ico|webp|json|webmanifest|woff|woff2|ttf)$/.test(reqPath)
+      ) {
+        return res.status(404).type("text/plain").send("Not Found");
+      }
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+      res.setHeader("Pragma", "no-cache");
+      res.setHeader("Expires", "0");
       res.sendFile(path.join(distPath, "index.html"));
     });
   }

@@ -13,16 +13,21 @@ import { resilientFetchJson } from '../lib/http';
 import { YAHOO_NSE_MAP } from '../data/yahooMap';
 
 import { formatUpstoxQuotesToStandardList } from './market/quoteFormatter';
+import { isNumericOptionInstrumentKey } from '../lib/instruments';
 
 export { formatUpstoxQuotesToStandardList };
 
-let isFetchingCentralQuotes = false;
+let inFlightCentralQuotes: Promise<ReturnType<typeof getLastQuotesCache>> | null = null;
 let centralQuote429UntilMs = 0;
 let inFlightYahooFallback: Promise<any[]> | null = null;
 let lastYahooFallbackQuotes: { timestamp: number; quotes: any[] } = {
   timestamp: 0,
   quotes: [],
 };
+
+export function getCachedYahooFallbackQuotes(): any[] {
+  return lastYahooFallbackQuotes.quotes;
+}
 
 export function isQuotesRateLimited(): boolean {
   return Date.now() < centralQuote429UntilMs;
@@ -49,44 +54,51 @@ export async function refreshCentralUpstoxQuotes(tokenOverride?: string, customS
   const token = tokenOverride || upstoxConfig.accessToken;
   if (!token || invalidTokens.has(token)) return getLastQuotesCache();
 
-  if (!customSymbols && isFetchingCentralQuotes && getLastQuotesCache().quotes.length > 0) {
-    return getLastQuotesCache();
+  if (!customSymbols && inFlightCentralQuotes) {
+    return inFlightCentralQuotes;
   }
 
-  const keysArray = Array.from(subscribedKeys);
-  const defaultKeys = [
-    'NSE_INDEX|Nifty 50',
-    'NSE_INDEX|Nifty Bank',
-    'BSE_INDEX|SENSEX',
-    'BSE_INDEX|BANKEX',
-    'NSE_INDEX|Nifty Fin Service',
-    'NSE_INDEX|NIFTY MID SELECT',
-    'NSE_INDEX|India VIX',
-    'NSE_EQ|INE002A01018', // RELIANCE
-    'NSE_EQ|INE040A01034', // HDFCBANK
-    'NSE_EQ|INE467B01029', // TCS
-    'NSE_EQ|INE009A01021', // INFY
-    'NSE_EQ|INE090A01021', // ICICIBANK
-    'NSE_EQ|INE062A01020', // SBI
-    'NSE_EQ|INE238A01034', // AXISBANK
-    'NSE_EQ|INE030A01027', // HINDUNILVR
-    'NSE_EQ|INE154A01025', // ITC
-    'NSE_EQ|INE018A01030', // LT
-    'NSE_EQ|INE397D01024', // BHARTIARTL
-    'NSE_EQ|INE296A01024', // BAJFINANCE
-    'NSE_EQ|INE860A01027', // HCLTECH
-    'NSE_EQ|INE021A01026', // ASIANPAINT
-  ];
-  defaultKeys.forEach((k) => {
-    if (!keysArray.includes(k)) keysArray.push(k);
-  });
-  paperPositions.forEach((p: any) => {
-    if (p.instrumentKey && !keysArray.includes(p.instrumentKey)) {
-      keysArray.push(p.instrumentKey);
-    }
-  });
+  const runRefresh = async () => {
+    const keysArray = Array.from(subscribedKeys).filter(
+      (k) => !String(k).includes('FO|') || isNumericOptionInstrumentKey(k),
+    );
+    const defaultKeys = [
+      'NSE_INDEX|Nifty 50',
+      'NSE_INDEX|Nifty Bank',
+      'BSE_INDEX|SENSEX',
+      'BSE_INDEX|BANKEX',
+      'NSE_INDEX|Nifty Fin Service',
+      'NSE_INDEX|NIFTY MID SELECT',
+      'NSE_INDEX|India VIX',
+      'NSE_EQ|INE002A01018', // RELIANCE
+      'NSE_EQ|INE040A01034', // HDFCBANK
+      'NSE_EQ|INE467B01029', // TCS
+      'NSE_EQ|INE009A01021', // INFY
+      'NSE_EQ|INE090A01021', // ICICIBANK
+      'NSE_EQ|INE062A01020', // SBI
+      'NSE_EQ|INE238A01034', // AXISBANK
+      'NSE_EQ|INE030A01027', // HINDUNILVR
+      'NSE_EQ|INE154A01025', // ITC
+      'NSE_EQ|INE018A01030', // LT
+      'NSE_EQ|INE397D01024', // BHARTIARTL
+      'NSE_EQ|INE296A01024', // BAJFINANCE
+      'NSE_EQ|INE860A01027', // HCLTECH
+      'NSE_EQ|INE021A01026', // ASIANPAINT
+    ];
+    defaultKeys.forEach((k) => {
+      if (!keysArray.includes(k)) keysArray.push(k);
+    });
+    paperPositions.forEach((p: any) => {
+      if (
+        p.instrumentKey &&
+        !keysArray.includes(p.instrumentKey) &&
+        (!String(p.instrumentKey).includes('FO|') || isNumericOptionInstrumentKey(p.instrumentKey))
+      ) {
+        keysArray.push(p.instrumentKey);
+      }
+    });
 
-  const symbols = customSymbols || keysArray.join(',');
+    const symbols = customSymbols || keysArray.join(',');
   if (!customSymbols && isQuotesRateLimited()) {
     if (getLastQuotesCache().quotes.length > 0 && Date.now() - getLastQuotesCache().timestamp < 6000) {
       return getLastQuotesCache();
@@ -124,8 +136,6 @@ export async function refreshCentralUpstoxQuotes(tokenOverride?: string, customS
     if (fb.length > 0) return { timestamp: Date.now(), data: {}, quotes: fb };
     return getLastQuotesCache();
   }
-
-  if (!customSymbols) isFetchingCentralQuotes = true;
 
   try {
     const upstoxCtrl = new AbortController();
@@ -175,7 +185,11 @@ export async function refreshCentralUpstoxQuotes(tokenOverride?: string, customS
         syncGlobalQuotesFromMap(data.data);
         const formattedQuotes = formatUpstoxQuotesToStandardList(data.data);
         if (formattedQuotes.length > 0 && !customSymbols) {
-          const fallbackQuotes = await fetchRealNseQuotesFallback();
+          // Trigger background Yahoo refresh for MCX/Global/Futures without blocking Upstox live ticks
+          if (Date.now() - lastYahooFallbackQuotes.timestamp > 20000 && !inFlightYahooFallback) {
+            void fetchRealNseQuotesFallback().catch(() => {});
+          }
+          const fallbackQuotes = lastYahooFallbackQuotes.quotes;
           const mergedMap = new Map<string, any>();
           formattedQuotes.forEach((q: any) => {
             if (q && (q.instrumentKey || q.symbol)) {
@@ -203,16 +217,23 @@ export async function refreshCentralUpstoxQuotes(tokenOverride?: string, customS
     }
   } catch (e) {
     // Return cached quotes on network/rate-limit hiccup
-  } finally {
-    if (!customSymbols) isFetchingCentralQuotes = false;
   }
   return getLastQuotesCache();
+  };
+
+  if (customSymbols) {
+    return runRefresh();
+  }
+  inFlightCentralQuotes = runRefresh().finally(() => {
+    inFlightCentralQuotes = null;
+  });
+  return inFlightCentralQuotes;
 }
 
 export async function fetchRealNseQuotesFallback(): Promise<any[]> {
   if (
     lastYahooFallbackQuotes.quotes.length > 0 &&
-    Date.now() - lastYahooFallbackQuotes.timestamp < 8000
+    Date.now() - lastYahooFallbackQuotes.timestamp < 15000
   ) {
     return lastYahooFallbackQuotes.quotes;
   }
@@ -304,10 +325,15 @@ export async function fetchRealNseQuotesFallback(): Promise<any[]> {
         new Promise<void>((resolve) => setTimeout(resolve, 3200)),
       ]);
 
-      // Deduplicate by instrumentKey so clients never receive duplicate keys
+      // Merge with previous Yahoo quotes so a partial timeout never erases MCX/Global/Futures prices
       const uniqueQuotesMap = new Map<string, any>();
+      for (const prevQ of lastYahooFallbackQuotes.quotes) {
+        if (prevQ && prevQ.instrumentKey) {
+          uniqueQuotesMap.set(prevQ.instrumentKey, prevQ);
+        }
+      }
       for (const q of validQuotes) {
-        if (q && q.instrumentKey && !uniqueQuotesMap.has(q.instrumentKey)) {
+        if (q && q.instrumentKey) {
           uniqueQuotesMap.set(q.instrumentKey, q);
         }
       }
@@ -315,7 +341,7 @@ export async function fetchRealNseQuotesFallback(): Promise<any[]> {
 
       if (deduplicatedQuotes.length > 0) {
         lastYahooFallbackQuotes = {
-          timestamp: Date.now(),
+          timestamp: validQuotes.length >= 4 ? Date.now() : lastYahooFallbackQuotes.timestamp,
           quotes: deduplicatedQuotes,
         };
         if (getLastQuotesCache().quotes.length === 0) {

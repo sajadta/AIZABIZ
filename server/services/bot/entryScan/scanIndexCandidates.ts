@@ -31,8 +31,17 @@ import {
   shouldEmitThrottledLog,
 } from './scanVisibility';
 import { passesHigherTimeframeFilter } from '../../../../src/utils/indicators/signals/mtfTrend';
+import type { MacroIntelSnapshot } from '../../market/macroIntelUtils';
+import {
+  computeAizaQuantPulse,
+  evaluateAizaEntryGate,
+  normalizeIndexBucket,
+  type AizaQuantPulseResult,
+  type SelfLearningProfile,
+} from '../../quant/aizaQuantPulse';
 
 const lastCapitalShortfallLogBySymbol: Record<string, number> = {};
+const lastAizaEntryGuardLogBySymbol: Record<string, number> = {};
 
 export interface ScanIndexCandidatesParams {
   token: string;
@@ -47,6 +56,9 @@ export interface ScanIndexCandidatesParams {
   isInPostExitCooldown: boolean;
   isTradingDay: boolean;
   isTradingHours: boolean;
+  macroIntel?: MacroIntelSnapshot | null;
+  selfLearningProfile?: SelfLearningProfile | null;
+  aizaPulses?: AizaQuantPulseResult[];
   marketAlphaCandidates: SizedOptionCandidate[];
   currentTickMultiIndexComparison: any[];
 }
@@ -65,6 +77,9 @@ export async function scanIndexCandidates(params: ScanIndexCandidatesParams): Pr
     isInPostExitCooldown,
     isTradingDay,
     isTradingHours,
+    macroIntel = null,
+    selfLearningProfile = null,
+    aizaPulses,
     marketAlphaCandidates,
     currentTickMultiIndexComparison,
   } = params;
@@ -264,6 +279,75 @@ export async function scanIndexCandidates(params: ScanIndexCandidatesParams): Pr
           corporateHeavyweightSummary,
           effectiveCapital,
         });
+        if (macroIntel) {
+          idxScanItem.macroBias = macroIntel.bias;
+          idxScanItem.macroScore = macroIntel.score;
+          idxScanItem.eventRiskLevel = macroIntel.eventRiskLevel;
+        }
+
+        // Compute AIZA-QUANT PULSE 5-pillar orthogonal AI score
+        const lastC = enriched[enriched.length - 1];
+        const prevC = enriched[Math.max(0, enriched.length - 2)];
+        const prev5C = enriched[Math.max(0, enriched.length - 6)];
+        const cRange = Math.max(0.01, (lastC?.high || 0) - (lastC?.low || 0));
+        const upperWickRatio = lastC
+          ? (lastC.high - Math.max(lastC.open, lastC.close)) / cRange
+          : 0;
+        const lowerWickRatio = lastC
+          ? (Math.min(lastC.open, lastC.close) - lastC.low) / cRange
+          : 0;
+        const sigSymUpper = String(signal?.symbol || '').toUpperCase();
+        const sigSide: 'CE' | 'PE' | 'NEUTRAL' = /(?:\b|\d)PE(?:\b|$)/.test(sigSymUpper)
+          ? 'PE'
+          : /(?:\b|\d)CE(?:\b|$)/.test(sigSymUpper)
+            ? 'CE'
+            : signal?.signalType === 'SELL'
+              ? 'PE'
+              : signal?.signalType === 'BUY'
+                ? 'CE'
+                : 'NEUTRAL';
+        const quantMeta = signal?.institutionalQuantAnalysis as any;
+        const oiText = String(quantMeta?.oiBuildup || quantMeta?.oiBuildupDesc || '').toUpperCase();
+        const oiBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL' = oiText.includes('BULL') || oiText.includes('COVER')
+          ? 'BULLISH'
+          : oiText.includes('BEAR') || oiText.includes('SHORT')
+            ? 'BEARISH'
+            : 'NEUTRAL';
+
+        const aizaPulse = computeAizaQuantPulse({
+          symbol: idx.symbol,
+          optionSide: sigSide,
+          optionPremium: Number(bestCandidate?.ltp || signal?.price || 0),
+          supertrendSignal: signal?.indicators?.supertrend?.signal,
+          ema9: Number(lastC?.ema9 || 0),
+          ema21: Number(lastC?.ema21 || 0),
+          ema50: Number(lastC?.ema50 || 0),
+          price: liveLtp,
+          tf5m: signal?.mtfConfirmation?.timeframe5m,
+          tf15m: signal?.mtfConfirmation?.timeframe15m,
+          tf30m: signal?.mtfConfirmation?.timeframe30m,
+          rsi: Number(lastC?.rsi || 50),
+          macdHist: Number(lastC?.macdHist || 0),
+          prevMacdHist: Number(prevC?.macdHist || 0),
+          atr: Number(lastC?.high && prevC ? Math.abs(lastC.high - lastC.low) : liveLtp * 0.002),
+          adx: Number(lastC?.adx || 18),
+          move1m: prevC ? liveLtp - prevC.close : 0,
+          move5m: prev5C ? liveLtp - prev5C.close : 0,
+          vwapPosition: signal?.indicators?.vwap?.position,
+          rvol: Number(quantMeta?.rvol || 1),
+          corporateHeavyweightScore,
+          oiBias,
+          upperWickRatio,
+          lowerWickRatio,
+          eventRiskLevel: macroIntel?.eventRiskLevel || 'LOW',
+          indiaVix: liveIndiaVix,
+          macroScore: Number(macroIntel?.score || 0),
+          profile: selfLearningProfile,
+        });
+        idxScanItem.aizaPulse = aizaPulse;
+        if (Array.isArray(aizaPulses)) {
+          aizaPulses.push(aizaPulse);
+        }
         currentTickMultiIndexComparison.push(idxScanItem);
 
         const isUnderlyingAlreadyOpen = activePositions.some((p: any) =>
@@ -275,11 +359,59 @@ export async function scanIndexCandidates(params: ScanIndexCandidatesParams): Pr
           minConfiguredConfidence <= 0 ||
           Number(signal?.confidenceScore || 0) >= minConfiguredConfidence;
 
+        const isEventRiskHighBlocked = macroIntel?.eventRiskLevel === 'HIGH';
+        const isAizaTrapBlocked = aizaPulse.blockedByTrap;
+        const istNowMins =
+          (new Date().getUTCHours() * 60 + new Date().getUTCMinutes() + 330) % 1440;
+        const idxBucketKey = normalizeIndexBucket(idx.symbol);
+        const indexEdgeMultiplier = selfLearningProfile?.byIndex?.find(
+          (x) => x.key === idxBucketKey,
+        )?.edgeMultiplier;
+        const liveEntryBidAskRatio =
+          bestCandidate?.bidAskRatio !== undefined
+            ? Number(bestCandidate.bidAskRatio)
+            : undefined;
+        const liveEntryAbsDelta =
+          bestCandidate?.delta !== undefined
+            ? Math.abs(Number(bestCandidate.delta))
+            : undefined;
+        const aizaEntryGate = evaluateAizaEntryGate({
+          pulse: aizaPulse,
+          optionSide: sigSide,
+          optionPremium: Number(bestCandidate?.ltp || signal?.price || 0),
+          effectiveCapital,
+          sampleSize: selfLearningProfile?.sampleSize ?? 0,
+          istMinutes: istNowMins,
+          bidAskRatio: liveEntryBidAskRatio,
+          absDelta: liveEntryAbsDelta,
+          indexEdgeMultiplier,
+          todayClosedTradeCount: activeSessionTrades.length,
+        });
+        if (
+          !aizaEntryGate.allowed &&
+          verifiedRealOptionStrike &&
+          (signal?.signalType === 'BUY' || signal?.signalType === 'SELL') &&
+          isTradingDay &&
+          isTradingHours &&
+          shouldEmitThrottledLog(lastAizaEntryGuardLogBySymbol, idx.symbol, Date.now(), 180_000)
+        ) {
+          botLogs.unshift({
+            id: `${Date.now()}-${idx.symbol}-aiza-guard`,
+            time: formatIstTimeString(),
+            message: `[AIZA ENTRY GUARD] Skipped ${signal.symbol}: ${aizaEntryGate.reason}`,
+            type: 'WARN',
+          });
+          if (botLogs.length > 200) botLogs.length = 200;
+        }
+
         if (
           !isUnderlyingAlreadyOpen &&
           !botConfig.dailyLossLocked &&
           !isDailyTradeLimitReached &&
           !isInPostExitCooldown &&
+          !isEventRiskHighBlocked &&
+          !isAizaTrapBlocked &&
+          aizaEntryGate.allowed &&
           isTradingDay &&
           isTradingHours &&
           verifiedRealOptionStrike &&
@@ -312,6 +444,38 @@ export async function scanIndexCandidates(params: ScanIndexCandidatesParams): Pr
             activeSessionTrades,
           });
           if (!candidate) continue;
+
+          // Rank aligned macro/news setups higher and dampen counter-macro or elevated-event setups
+          if (macroIntel) {
+            const symUpper = String(optionSymbol || '').toUpperCase();
+            const isPe = /(?:\b|\d)PE(?:\b|$)/.test(symUpper);
+            const isCe = /(?:\b|\d)CE(?:\b|$)/.test(symUpper);
+            let macroMult = 1.0;
+            if (macroIntel.bias === 'CE_BIAS') {
+              macroMult = isCe ? 1.12 : isPe ? 0.88 : 1.0;
+            } else if (macroIntel.bias === 'PE_BIAS') {
+              macroMult = isPe ? 1.12 : isCe ? 0.88 : 1.0;
+            }
+            if (macroIntel.eventRiskLevel === 'ELEVATED') {
+              macroMult *= 0.82;
+            }
+            candidate.alphaOpportunityScore = Number(
+              (Number(candidate.alphaOpportunityScore || 0) * macroMult).toFixed(2),
+            );
+          }
+
+          // Apply AIZA-QUANT PULSE self-learned multiplier & capital-optimal premium-band multiplier
+          candidate.alphaOpportunityScore = Number(
+            (
+              Number(candidate.alphaOpportunityScore || 0) *
+              aizaPulse.alphaMultiplier *
+              aizaEntryGate.premiumMultiplier
+            ).toFixed(2),
+          );
+          (candidate as any).underlyingSymbol = idx.symbol;
+          (candidate as any).aizaPulseScore = aizaPulse.score;
+          (candidate as any).aizaBlockedByTrap = aizaPulse.blockedByTrap;
+
           marketAlphaCandidates.push(candidate);
           idxScanItem.alphaOpportunityScore = candidate.alphaOpportunityScore;
           idxScanItem.expectedNetProfit = candidate.expectedNetProfit;

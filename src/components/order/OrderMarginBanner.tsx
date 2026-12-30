@@ -12,6 +12,10 @@ interface OrderMarginBannerProps {
   estimatedBrokerageAndTaxes: number;
   estimatedMargin: number;
   isInsufficientMargin: boolean;
+  isOrderBlocked?: boolean;
+  orderBlockedReason?: string;
+  orderWarning?: string;
+  submitError?: string | null;
   effectiveAvailableBalance: number;
   isOptionOrFo: boolean;
   maxAffordableLots: number;
@@ -27,6 +31,10 @@ export const OrderMarginBanner: React.FC<OrderMarginBannerProps> = ({
   estimatedBrokerageAndTaxes,
   estimatedMargin,
   isInsufficientMargin,
+  isOrderBlocked = false,
+  orderBlockedReason,
+  orderWarning,
+  submitError,
   effectiveAvailableBalance,
   isOptionOrFo,
   maxAffordableLots,
@@ -93,14 +101,27 @@ export const OrderMarginBanner: React.FC<OrderMarginBannerProps> = ({
           )}
         </div>
       </div>
-      {isInsufficientMargin && (
+      {(isOrderBlocked || isInsufficientMargin) && (
         <div className="p-2 rounded-lg bg-rose-950/50 border border-rose-500/40 text-rose-300 text-[10px] font-sans flex items-center gap-1.5">
           <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
           <span>
-            {language === 'ml'
-              ? `അക്കൗണ്ടിൽ മതിയായ ബാലൻസ് ഇല്ല! ഈ ട്രേഡിന് ബ്രോക്കറേജ് ഉൾപ്പെടെ ₹${estimatedMargin.toLocaleString('en-IN')} വേണം. ലഭ്യമായ ബാലൻസ്: ₹${Number(effectiveAvailableBalance || 0).toLocaleString('en-IN')}.`
-              : `Insufficient balance! This trade requires ₹${estimatedMargin.toLocaleString('en-IN')} incl. brokerage, but available balance is only ₹${Number(effectiveAvailableBalance || 0).toLocaleString('en-IN')}.`}
+            {orderBlockedReason ||
+              (language === 'ml'
+                ? `അക്കൗണ്ടിൽ മതിയായ ബാലൻസ് ഇല്ല! ഈ ട്രേഡിന് ബ്രോക്കറേജ് ഉൾപ്പെടെ ₹${estimatedMargin.toLocaleString('en-IN')} വേണം. ലഭ്യമായ ബാലൻസ്: ₹${Number(effectiveAvailableBalance || 0).toLocaleString('en-IN')}.`
+                : `Insufficient balance! This trade requires ₹${estimatedMargin.toLocaleString('en-IN')} incl. brokerage, but available balance is only ₹${Number(effectiveAvailableBalance || 0).toLocaleString('en-IN')}.`)}
           </span>
+        </div>
+      )}
+      {!isOrderBlocked && orderWarning && (
+        <div className="p-2 rounded-lg bg-amber-950/40 border border-amber-500/40 text-amber-200 text-[10px] font-sans flex items-center gap-1.5">
+          <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          <span>{orderWarning}</span>
+        </div>
+      )}
+      {submitError && (
+        <div className="p-2 rounded-lg bg-rose-950/70 border border-rose-500/60 text-rose-200 text-[10px] font-sans flex items-center gap-1.5">
+          <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+          <span>{submitError}</span>
         </div>
       )}
     </div>

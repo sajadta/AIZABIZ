@@ -23,15 +23,21 @@ export const lotSizeCache: Record<
 
 export function getInstrumentKey(symbolOrKey: string): string {
   const raw = String(symbolOrKey || '').trim();
+  if (!raw) return '';
+  const colonNormalized =
+    /^[A-Z_]+:[^|]+$/.test(raw) ? raw.replace(':', '|') : raw;
   if (
-    raw.startsWith('NSE_FO|') ||
-    raw.startsWith('BSE_FO|') ||
-    raw.startsWith('NSE_EQ|INE') ||
-    raw.startsWith('BSE_EQ|INE')
+    colonNormalized.startsWith('NSE_INDEX|') ||
+    colonNormalized.startsWith('BSE_INDEX|') ||
+    colonNormalized.startsWith('MCX_FO|') ||
+    colonNormalized.startsWith('GLOBAL_INDEX|') ||
+    colonNormalized.startsWith('NSE_EQ|INE') ||
+    colonNormalized.startsWith('BSE_EQ|INE') ||
+    /^(?:NSE_FO|BSE_FO)\|\d+$/.test(colonNormalized)
   ) {
-    return raw;
+    return colonNormalized;
   }
-  const s = raw.toUpperCase();
+  const s = colonNormalized.toUpperCase();
   if (s.includes('RELIANCE')) return 'NSE_EQ|INE002A01018';
   if (s.includes('HDFCBANK') || s === 'HDFC') return 'NSE_EQ|INE040A01034';
   if (s.includes('TCS')) return 'NSE_EQ|INE467B01029';
@@ -59,7 +65,7 @@ export function getInstrumentKey(symbolOrKey: string): string {
   if (s.includes('ZOMATO')) return 'NSE_EQ|INE758T01015';
   if (s.includes('BEL')) return 'NSE_EQ|INE263A01024';
 
-  const isOption = /\b(CE|PE|CALL|PUT)\b/.test(s) || s.endsWith('CE') || s.endsWith('PE');
+  const isOption = /\b(CE|PE|CALL|PUT)\b/.test(s) || /\d\s*(CE|PE)$/.test(s);
   if (!isOption) {
     if (s.includes('CRUDEOIL') || s.includes('CRUDE')) return 'MCX_FO|CRUDEOIL24NOVFUT';
     if (s.includes('NATURALGAS') || s.includes('NATGAS')) return 'MCX_FO|NATURALGAS24NOVFUT';

@@ -32,12 +32,12 @@ export const HeaderQuickActions: React.FC<HeaderQuickActionsProps> = ({
 }) => (
   <>
     {/* Right Controls - Mobile & Desktop Responsive Adaptive Bar */}
-    <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+    <div className="flex items-center gap-0.5 sm:gap-1.5 shrink-0">
       {/* Upstox Daily Token Status & Setup Button */}
       <button
         id="btn-api-settings"
         onClick={onOpenApiSettings}
-        className={`h-8 sm:min-h-[44px] px-2 sm:px-2.5 sm:py-1.5 rounded-lg sm:rounded-xl border text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1 sm:gap-1.5 transition active:scale-95 touch-manipulation shrink-0 ${
+        className={`h-7 sm:h-9 2xl:h-10 px-1.5 sm:px-2 2xl:px-2.5 rounded-lg sm:rounded-xl border text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1 transition active:scale-95 touch-manipulation shrink-0 whitespace-nowrap ${
           apiConfig.isConnected
             ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/20'
             : 'bg-amber-500/10 border-amber-500/30 text-amber-300 hover:bg-amber-500/20 animate-pulse'
@@ -45,11 +45,11 @@ export const HeaderQuickActions: React.FC<HeaderQuickActionsProps> = ({
         title={apiConfig.isConnected ? 'Upstox Daily Token Active' : "Enter Today's Upstox Token"}
       >
         {apiConfig.isConnected ? (
-          <ShieldCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-400" />
+          <ShieldCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-400 shrink-0" />
         ) : (
-          <Key className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-400" />
+          <Key className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-400 shrink-0" />
         )}
-        <span className="font-bold hidden sm:inline">
+        <span className="font-bold hidden 2xl:inline">
           {apiConfig.isConnected
             ? language === 'ml'
               ? 'ടോക്കൺ സജീവം'
@@ -64,7 +64,7 @@ export const HeaderQuickActions: React.FC<HeaderQuickActionsProps> = ({
       <button
         id="btn-alerts-toggle"
         onClick={onOpenAlerts}
-        className="w-8 h-8 sm:w-11 sm:h-11 min-w-[32px] sm:min-w-[44px] shrink-0 flex items-center justify-center rounded-lg sm:rounded-xl border border-slate-800 bg-slate-900 text-slate-400 hover:text-indigo-400 hover:bg-slate-800 active:scale-95 transition touch-manipulation"
+        className="w-7 h-7 sm:w-9 sm:h-9 2xl:w-10 2xl:h-10 shrink-0 flex items-center justify-center rounded-lg sm:rounded-xl border border-slate-800 bg-slate-900 text-slate-400 hover:text-indigo-400 hover:bg-slate-800 active:scale-95 transition touch-manipulation"
         title={language === 'ml' ? 'അലർട്ടുകൾ' : 'Price Alerts'}
       >
         <BellRing className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
@@ -74,7 +74,7 @@ export const HeaderQuickActions: React.FC<HeaderQuickActionsProps> = ({
       <button
         id="btn-sound-toggle"
         onClick={() => setSoundEnabled(!soundEnabled)}
-        className={`w-8 h-8 sm:w-11 sm:h-11 min-w-[32px] sm:min-w-[44px] shrink-0 flex items-center justify-center rounded-lg sm:rounded-xl border transition active:scale-95 touch-manipulation ${
+        className={`w-7 h-7 sm:w-9 sm:h-9 2xl:w-10 2xl:h-10 shrink-0 flex items-center justify-center rounded-lg sm:rounded-xl border transition active:scale-95 touch-manipulation ${
           soundEnabled
             ? 'bg-slate-900 border-slate-700 text-emerald-400 hover:bg-slate-800'
             : 'bg-slate-900 border-slate-800 text-slate-500 hover:bg-slate-800'
@@ -92,7 +92,7 @@ export const HeaderQuickActions: React.FC<HeaderQuickActionsProps> = ({
       <button
         id="btn-android-modal"
         onClick={onOpenAndroidModal}
-        className="w-8 h-8 sm:w-11 sm:h-11 min-w-[32px] sm:min-w-[40px] shrink-0 flex items-center justify-center rounded-lg sm:rounded-xl border border-slate-800 bg-slate-900 text-emerald-400 hover:text-emerald-300 hover:bg-slate-800 active:scale-95 transition touch-manipulation"
+        className="w-7 h-7 sm:w-9 sm:h-9 2xl:w-10 2xl:h-10 shrink-0 flex items-center justify-center rounded-lg sm:rounded-xl border border-slate-800 bg-slate-900 text-emerald-400 hover:text-emerald-300 hover:bg-slate-800 active:scale-95 transition touch-manipulation"
         title={language === 'ml' ? 'ആപ്പ് ഇൻസ്റ്റാൾ ചെയ്യുക' : 'Install App'}
       >
         <Smartphone className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
@@ -103,7 +103,7 @@ export const HeaderQuickActions: React.FC<HeaderQuickActionsProps> = ({
         <button
           id="btn-lock-terminal"
           onClick={onLockTerminal}
-          className="w-8 h-8 sm:w-11 sm:h-11 min-w-[32px] sm:min-w-[40px] shrink-0 flex items-center justify-center rounded-lg sm:rounded-xl border border-slate-800 bg-slate-900 text-amber-400 hover:text-amber-300 hover:bg-slate-800 active:scale-95 transition touch-manipulation"
+          className="w-7 h-7 sm:w-9 sm:h-9 2xl:w-10 2xl:h-10 shrink-0 flex items-center justify-center rounded-lg sm:rounded-xl border border-slate-800 bg-slate-900 text-amber-400 hover:text-amber-300 hover:bg-slate-800 active:scale-95 transition touch-manipulation"
           title={language === 'ml' ? 'ടെർമിനൽ ലോക്ക് ചെയ്യുക' : 'Lock Terminal'}
         >
           <Lock className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
@@ -114,10 +114,10 @@ export const HeaderQuickActions: React.FC<HeaderQuickActionsProps> = ({
       <button
         id="btn-language-toggle"
         onClick={() => setLanguage(language === 'en' ? 'ml' : 'en')}
-        className="h-8 sm:min-h-[44px] px-2 sm:px-2.5 sm:py-1.5 rounded-lg sm:rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 text-[10px] sm:text-xs font-bold text-slate-200 flex items-center justify-center gap-1 active:scale-95 transition shrink-0 touch-manipulation"
+        className="h-7 sm:h-9 2xl:h-10 px-1.5 sm:px-2.5 rounded-lg sm:rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 text-[10px] sm:text-xs font-bold text-slate-200 flex items-center justify-center gap-0.5 sm:gap-1 active:scale-95 transition shrink-0 whitespace-nowrap touch-manipulation"
         title="Switch Language / ഭാഷ മാറ്റുക"
       >
-        <Globe className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-cyan-400" />
+        <Globe className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-cyan-400 shrink-0" />
         <span>{language === 'en' ? 'മല' : 'EN'}</span>
       </button>
     </div>

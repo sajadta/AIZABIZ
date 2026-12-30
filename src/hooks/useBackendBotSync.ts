@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import type { BotLog, TradingSignal } from '../types';
 import { apiFetch } from '../utils/terminalAuth';
 import { formatIstTime } from '../utils/istTime';
+import { matchesUnderlyingForSignal } from '../components/app/tabs/chartOrderRules';
 
 interface UseBackendBotSyncParams {
   isTerminalLocked?: boolean;
@@ -69,25 +70,13 @@ export const useBackendBotSync = ({
             return nextLogs;
           });
         }
-        if (
-          sigsRes.status === 'fulfilled' &&
-          Array.isArray(sigsRes.value) &&
-          sigsRes.value.length > 0
-        ) {
+        if (sigsRes.status === 'fulfilled' && Array.isArray(sigsRes.value)) {
           setSignals(sigsRes.value);
-          // Match the signal for the currently selected symbol (e.g. NIFTY 50), instead of taking index 0
-          const matchingSig = (sigsRes.value as TradingSignal[]).find(
-            (s) =>
-              s.symbol?.includes(selectedSymbol) ||
-              s.name?.includes(selectedSymbol) ||
-              (selectedSymbol.includes('NIFTY 50') &&
-                s.symbol?.includes('NIFTY') &&
-                !s.symbol?.includes('BANK') &&
-                !s.symbol?.includes('FIN')) ||
-              (selectedSymbol.includes('BANK') && s.symbol?.includes('BANK')) ||
-              (selectedSymbol.includes('SENSEX') && s.symbol?.includes('SENSEX')),
+          // Match the signal for the currently selected symbol/index only; never show another index's AI overlay
+          const matchingSig = (sigsRes.value as TradingSignal[]).find((s) =>
+            matchesUnderlyingForSignal(selectedSymbol, s),
           );
-          setActiveSignal(matchingSig || sigsRes.value[0]);
+          setActiveSignal(matchingSig || null);
         }
       } catch {
         // Ignored

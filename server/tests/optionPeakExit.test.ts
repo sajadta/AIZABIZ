@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { botConfig, paperPositions, paperTradeHistory, paperOrders } from '../state';
+import { monitorActivePositions } from '../services/bot/positionMonitor';
 import { monitorOptionPosition } from '../services/bot/positionMonitor/optionExit';
 import { decideOptionExit } from '../services/bot/positionMonitor/optionExit/decideExit';
 
@@ -170,8 +171,9 @@ test('SENSEX 84900 CE (+23.8%, +₹1,562 peak) locks high profit instead of fall
     `expected SENSEX 84900 CE trailing SL >= 395 (was frozen at 350.86), got ${pos.lockedStopLossPrice}`,
   );
 
-  // Pullback to 392 should trigger trailing profit lock exit well above old ₹350.86
+  // Pullback to 392 sustained past 1.8s anti-wick confirmation should trigger trailing profit lock exit well above old ₹350.86
   pos.currentLTP = 392;
+  pos._trailingSlBreachAtMs = Date.now() - 2000;
   await monitorOptionPosition(pos, {
     token: '',
     isEodSquareOff: false,
@@ -256,5 +258,121 @@ test('SENSEX 84500 CE (+8.4%, +₹580 / +0.32R on ₹1L) stays loose to let rall
     paperTradeHistory[0].netRealizedPnL > 200,
     `expected net realized profit > ₹200 after +11% rally, got ${paperTradeHistory[0].netRealizedPnL}`,
   );
+});
+
+test('monitorActivePositions ignores stale pre-entry quote and prevents <10s phantom SL bypass (NIFTY 25400 CE)', async () => {
+  resetPaperState();
+  botConfig.trailingStopLoss = true;
+  botConfig.stopLossPercent = 16;
+
+  const now = Date.now();
+  const pos: any = {
+    id: 'POS_NIFTY_25400_STALE_QUOTE',
+    openedAtMs: now,
+    symbol: 'NIFTY 25400 CE',
+    instrumentKey: 'NSE_FO|64019',
+    quantity: 65,
+    buyPrice: 61.45,
+    currentLTP: 61.45,
+    highestLTP: 61.45,
+    type: 'BUY',
+    mode: 'PAPER_TRADING',
+    isOption: true,
+  };
+  paperPositions.push(pos);
+
+  // Stale quote received 30s BEFORE entry at ₹46.00 (below -16% SL ₹51.62) must be ignored completely
+  const liveQuotesMap: Record<string, any> = {
+    'NSE_FO|64019': {
+      instrument_token: 'NSE_FO|64019',
+      last_price: 46.0,
+      _receivedAtMs: now - 30_000,
+    },
+  };
+
+  await monitorActivePositions({
+    token: '',
+    activePositions: paperPositions,
+    liveQuotesMap,
+    isEodSquareOff: false,
+  });
+
+  assert.equal(paperPositions.length, 1, 'stale pre-entry quote must never exit a fresh position');
+  assert.equal(pos.currentLTP, 61.45, 'stale pre-entry quote must not overwrite currentLTP');
+  assert.equal(paperTradeHistory.length, 0);
+
+  // Even a freshly stamped spike quote within the first 10s must not instant-bypass the anti-wick confirmation
+  liveQuotesMap['NSE_FO|64019'] = {
+    instrument_token: 'NSE_FO|64019',
+    last_price: 46.0,
+    _receivedAtMs: now + 500,
+  };
+
+  await monitorActivePositions({
+    token: '',
+    activePositions: paperPositions,
+    liveQuotesMap,
+    isEodSquareOff: false,
+  });
+
+  assert.equal(paperPositions.length, 1, 'trade under 10s old must not bypass SL confirmation via -1.25x cap');
+  assert.equal(paperTradeHistory.length, 0);
+});
+
+test('decideOptionExit holds a gentle 1-tick wick above breakeven for 1.8s, exits once confirmed, and exits immediately at breakeven', async () => {
+  botConfig.trailingStopLoss = true;
+  botConfig.stopLossPercent = 16;
+
+  const pos: any = {
+    id: 'POS_TRAIL_ANTIWICK',
+    openedAtMs: Date.now() - 240_000,
+    symbol: 'SENSEX 82500 PE',
+    instrumentKey: 'BSE_FO|ANTIWICK_TEST',
+    quantity: 40,
+    buyPrice: 382.45,
+    currentLTP: 410.0,
+    highestLTP: 410.0,
+    lockedStopLossPrice: 394.0,
+    type: 'BUY',
+    mode: 'PAPER_TRADING',
+    isOption: true,
+  };
+
+  // Gentle 1-tick wick slightly below locked SL ₹394.00 (₹392.00 is -0.5% below SL, well above breakeven ~₹384.86)
+  pos.currentLTP = 392.0;
+  const firstWick = await decideOptionExit({
+    pos,
+    isEodSquareOff: false,
+    isBtstHoldRecommended: false,
+    latestUnderlyingSig: undefined,
+    openedMs: pos.openedAtMs,
+    optCandlesActive: [],
+  });
+  assert.equal(firstWick.shouldSell, false, 'gentle 1-tick wick strictly above breakeven must be held');
+
+  // Held below locked SL for >= 1.8s -> must exit cleanly in profit
+  pos._trailingSlBreachAtMs = Date.now() - 2000;
+  const confirmed = await decideOptionExit({
+    pos,
+    isEodSquareOff: false,
+    isBtstHoldRecommended: false,
+    latestUnderlyingSig: undefined,
+    openedMs: pos.openedAtMs,
+    optCandlesActive: [],
+  });
+  assert.equal(confirmed.shouldSell, true, 'sustained breach >= 1.8s below trailing SL must exit in profit');
+
+  // Price hitting brokerage-adjusted breakeven must exit IMMEDIATELY with zero anti-wick delay (never become a loss!)
+  pos._trailingSlBreachAtMs = 0;
+  pos.currentLTP = 384.0;
+  const atBreakeven = await decideOptionExit({
+    pos,
+    isEodSquareOff: false,
+    isBtstHoldRecommended: false,
+    latestUnderlyingSig: undefined,
+    openedMs: pos.openedAtMs,
+    optCandlesActive: [],
+  });
+  assert.equal(atBreakeven.shouldSell, true, 'touching breakeven must exit immediately to guarantee zero loss');
 });
 

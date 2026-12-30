@@ -75,9 +75,13 @@ export const useOrderPlacement = ({
   fetchLivePositions,
 }: UseOrderPlacementParams) => {
   const handlePlaceOrder = useCallback(
-    async (orderData: OrderDraft) => {
+    async (
+      orderData: OrderDraft,
+    ): Promise<{ success: boolean; error?: string }> => {
       const executedPrice = orderData.price;
-      if (executedPrice <= 0 && mode === 'PAPER_TRADING') return;
+      if (executedPrice <= 0 && mode === 'PAPER_TRADING') {
+        return { success: false, error: 'Order price must be greater than ₹0.' };
+      }
 
       const resolvedInstrumentKey = resolveInstrumentKey(orderData, holdings, quotes);
       let serverHandled = false;
@@ -105,24 +109,30 @@ export const useOrderPlacement = ({
         });
         const data = await res.json();
         if (!res.ok || !data.success) {
+          const errMsg = data.error || 'Order rejected';
           setBotLogs((prev) => [
             {
               id: Date.now().toString(),
               timestamp: formatIstTime(),
-              message: `[ORDER ERROR] ${data.error || 'Order rejected'}`,
+              message: `[ORDER ERROR] ${errMsg}`,
               type: 'ERROR',
             },
             ...prev.slice(0, 199),
           ]);
-          return;
+          return { success: false, error: errMsg };
         }
         serverHandled = true;
         if (mode === 'UPSTOX_LIVE') {
           await fetchHoldings();
         }
         await fetchLivePositions();
-      } catch {
-        if (mode === 'UPSTOX_LIVE') return;
+      } catch (err: unknown) {
+        if (mode === 'UPSTOX_LIVE') {
+          return {
+            success: false,
+            error: err instanceof Error ? err.message : 'Network error while placing live order',
+          };
+        }
       }
 
       if (serverHandled) {
@@ -130,7 +140,7 @@ export const useOrderPlacement = ({
           soundEngine.play('ORDER_FILLED');
         }
         setIsOrderModalOpen(false);
-        return;
+        return { success: true };
       }
 
       const newOrder: Order = {
@@ -157,7 +167,7 @@ export const useOrderPlacement = ({
         if (existing) {
           squareOffPosition(existing.id);
           setIsOrderModalOpen(false);
-          return;
+          return { success: true };
         }
       }
 
@@ -184,6 +194,7 @@ export const useOrderPlacement = ({
         soundEngine.play('ORDER_FILLED');
       }
       setIsOrderModalOpen(false);
+      return { success: true };
     },
     [
       mode,

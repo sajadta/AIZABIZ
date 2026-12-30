@@ -55,6 +55,7 @@ app.get("/api/debug-state", requireTerminalAuth, (req, res) => {
 // Dedicated PWA Manifest & Service Worker Endpoints for Android Native Installability
 app.get(['/manifest.webmanifest', '/manifest.json'], (req: Request, res: Response) => {
   res.setHeader('Content-Type', 'application/manifest+json');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   const p = path.join(process.cwd(), 'public', 'manifest.webmanifest');
   if (fsSync.existsSync(p)) {
     return res.sendFile(p);
@@ -77,11 +78,14 @@ app.get(['/manifest.webmanifest', '/manifest.json'], (req: Request, res: Respons
 
 app.get('/sw.js', (req: Request, res: Response) => {
   res.setHeader('Content-Type', 'application/javascript');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
   const p = path.join(process.cwd(), 'public', 'sw.js');
   if (fsSync.existsSync(p)) {
     return res.sendFile(p);
   }
-  res.send('self.addEventListener("install",e=>self.skipWaiting());self.addEventListener("activate",e=>event.waitUntil(self.clients.claim()));');
+  res.send('self.addEventListener("install",()=>self.skipWaiting());self.addEventListener("activate",(e)=>e.waitUntil(caches.keys().then((ks)=>Promise.all(ks.map((k)=>caches.delete(k)))).then(()=>self.clients.claim())));');
 });
 
 // 1-Click Mobile App Launcher Download (Works on all Android phones without store restrictions)

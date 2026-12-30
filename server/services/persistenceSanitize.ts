@@ -2,6 +2,7 @@
 import { calculateTradeCharges } from '../../src/utils/indicators';
 import { botConfig, upstoxConfig, paperOrders, paperPositions, paperTradeHistory } from '../state';
 import { enforceOptionsOnlyConfig } from '../lib/optionTradeRules';
+import { isCorruptedDoubleOptionSymbol } from '../lib/optionTradeRules/paperOrder';
 import { isJwtTokenActuallyExpired, loadTokenBackupFromDisk } from '../lib/tokens';
 import { resolveUpstoxRedirectUri } from '../lib/upstoxRedirect';
 import { resolveExecutionModeAfterTokenActivation } from './tokenActivationState';
@@ -33,20 +34,29 @@ export function sanitizeLoadedState() {
     10,
     Math.max(1, Number(botConfig.maxOptionLossCount || 3)),
   );
-  // Maintain clean position state
+  // Maintain clean position state (and purge corrupted multi-strike positions like "NIFTY 25400 CE 23500 CE")
+  const droppedCorruptPosIds = new Set<string>();
   if (Array.isArray(paperPositions)) {
     paperPositions.splice(
       0,
       paperPositions.length,
-      ...paperPositions.filter(
-        (p) =>
-          p &&
-          p.instrumentKey &&
-          !String(p.instrumentKey).includes('INDEX') &&
-          Number(p.quantity || 0) > 0 &&
-          Number(p.buyPrice || 0) > 0,
-      ),
+      ...paperPositions.filter((p) => {
+        if (!p || !p.instrumentKey || String(p.instrumentKey).includes('INDEX')) return false;
+        if (Number(p.quantity || 0) <= 0 || Number(p.buyPrice || 0) <= 0) return false;
+        if (isCorruptedDoubleOptionSymbol(String(p.symbol || ''))) {
+          if (p.id) droppedCorruptPosIds.add(String(p.id));
+          return false;
+        }
+        return true;
+      }),
     );
+  }
+  if (droppedCorruptPosIds.size > 0 && Array.isArray(paperOrders)) {
+    paperOrders.forEach((o) => {
+      if (o && (droppedCorruptPosIds.has(String(o.positionId || '')) || isCorruptedDoubleOptionSymbol(String(o.symbol || ''))) && !o.sellPrice) {
+        o.status = 'CANCELLED';
+      }
+    });
   }
   if (Array.isArray(paperTradeHistory)) {
     paperTradeHistory.splice(

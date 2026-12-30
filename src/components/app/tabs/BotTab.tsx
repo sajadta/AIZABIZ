@@ -5,8 +5,6 @@ import type {
   BotLog,
   ExecutionMode,
   Language,
-  OptionChainData,
-  Position,
   StockQuote,
   TradingSignal,
 } from '../../../types';
@@ -21,15 +19,12 @@ interface BotTabProps {
   language: Language;
   setOrderModalData: (v: OrderModalData) => void;
   setIsOrderModalOpen: (v: boolean) => void;
-  activeSignal?: TradingSignal | null;
-  optionChainData: OptionChainData | null;
   botConfig: BotConfig;
   setBotConfig: React.Dispatch<React.SetStateAction<BotConfig>>;
   setMode: React.Dispatch<React.SetStateAction<ExecutionMode>>;
   botLogs: BotLog[];
   signals: TradingSignal[];
   handleExecuteSignal: (sig: TradingSignal) => Promise<void>;
-  modeTradeHistory: Position[];
 }
 
 export const BotTab: React.FC<BotTabProps> = ({
@@ -40,15 +35,12 @@ export const BotTab: React.FC<BotTabProps> = ({
   language,
   setOrderModalData,
   setIsOrderModalOpen,
-  activeSignal,
-  optionChainData,
   botConfig,
   setBotConfig,
   setMode,
   botLogs,
   signals,
   handleExecuteSignal,
-  modeTradeHistory,
 }) => (
   <div className="h-full w-full max-w-full min-w-0 overflow-hidden">
     <AlgoBotPanel
@@ -87,10 +79,7 @@ export const BotTab: React.FC<BotTabProps> = ({
         }
       }}
       onExecuteSignal={handleExecuteSignal}
-      optionChainData={optionChainData}
       quotes={quotes}
-      tradeHistory={modeTradeHistory}
-      activeSignal={activeSignal}
       onSelectOptionTrade={(type, optSym, prc, instrKey, liveLotSize) => {
         setOrderModalData({
           symbol: optSym,

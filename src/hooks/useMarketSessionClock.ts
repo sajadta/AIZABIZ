@@ -16,14 +16,40 @@ export function useMarketSessionClock({
   soundEnabled,
   setLightingBanner,
 }: UseMarketSessionClockParams): MarketSessionStatus {
+  const holidayDescRef = useRef<string>('');
   const [marketSession, setMarketSession] = useState<MarketSessionStatus>(() =>
     getIstMarketSessionStatus(),
   );
   const prevMarketPhaseRef = useRef<string>(marketSession.phase ?? '');
 
   useEffect(() => {
+    let active = true;
+    const syncHoliday = async () => {
+      try {
+        const res = await fetch('/api/market/holiday-status');
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!active) return;
+        const desc = data?.isHoliday ? String(data.description || 'Trading Holiday') : '';
+        holidayDescRef.current = desc;
+        setMarketSession(getIstMarketSessionStatus(desc));
+      } catch {
+        /* keep previous state */
+      }
+    };
+    void syncHoliday();
+    const holidayTimer = setInterval(() => {
+      void syncHoliday();
+    }, 15 * 60 * 1000);
+    return () => {
+      active = false;
+      clearInterval(holidayTimer);
+    };
+  }, []);
+
+  useEffect(() => {
     const timer = setInterval(() => {
-      const nextSession = getIstMarketSessionStatus();
+      const nextSession = getIstMarketSessionStatus(holidayDescRef.current);
       setMarketSession(nextSession);
 
       if (prevMarketPhaseRef.current !== nextSession.phase) {

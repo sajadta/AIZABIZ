@@ -84,6 +84,34 @@ export function evaluateAntiChaseGuard(input: AntiChaseInput): AntiChaseResult {
         reason: `Underlying 3m impulse already extended (${(move3mInDir / atr).toFixed(2)}x ATR)`,
       };
     }
+
+    // Underlying 20-bar extreme stretch check: don't chase the very top (CE) or bottom (PE)
+    // of a 20-minute swing after a stretched 5-minute move without a pullback.
+    if (underlyingCandles.length >= 12) {
+      const lookback20 = underlyingCandles.slice(Math.max(0, underlyingCandles.length - 20));
+      let uHigh = underlyingLiveLtp;
+      let uLow = underlyingLiveLtp;
+      for (const b of lookback20) {
+        const bh = Number(b?.high || 0);
+        const bl = Number(b?.low || 0);
+        if (bh > 0) uHigh = Math.max(uHigh, bh);
+        if (bl > 0) uLow = Math.min(uLow, bl);
+      }
+      const prev5Idx =
+        underlyingCandles[Math.max(0, underlyingCandles.length - 6)] || underlyingCandles[0];
+      const base5mClose = Number(prev5Idx?.close || prev5Idx?.open || underlyingLiveLtp);
+      const move5mInDir = isBullish ? underlyingLiveLtp - base5mClose : base5mClose - underlyingLiveLtp;
+      const uRange = Math.max(1, uHigh - uLow);
+      const posInDir = isBullish
+        ? (underlyingLiveLtp - uLow) / uRange
+        : (uHigh - underlyingLiveLtp) / uRange;
+      if (posInDir >= 0.9 && move5mInDir >= atr * 2.2 && rvol < 1.6) {
+        return {
+          blocked: true,
+          reason: `Underlying sitting at 20m extreme (${Math.round(posInDir * 100)}%) after ${(move5mInDir / atr).toFixed(1)}x ATR 5m push — waiting for pullback`,
+        };
+      }
+    }
   }
 
   if (Number.isFinite(Number(underlyingRsi)) && Number(underlyingRsi) > 0) {
@@ -139,6 +167,29 @@ export function evaluateAntiChaseGuard(input: AntiChaseInput): AntiChaseResult {
         blocked: true,
         reason: `Option in parabolic 15m surge (+${gainFrom15mLowPct.toFixed(1)}% from 15m low, only ${pullbackFrom15mHighPct.toFixed(1)}% pullback — wait for deep base)`,
       };
+    }
+
+    // 30-minute range-top guard: never buy inside the top 12% of a >=12% 30-minute option swing
+    // without a meaningful pullback or real volume surge (directly fixes buying at the maximum price).
+    if (optRawCandles.length >= 16) {
+      const window30 = optRawCandles.slice(0, Math.min(30, optRawCandles.length));
+      let low30 = liveOptLtp;
+      let high30 = liveOptLtp;
+      for (const bar of window30) {
+        const bHigh = Number(bar?.[2] || 0);
+        const bLow = Number(bar?.[3] || 0);
+        if (bHigh > 0) high30 = Math.max(high30, bHigh);
+        if (bLow > 0) low30 = Math.min(low30, bLow);
+      }
+      const range30mPct = low30 > 0 ? ((high30 - low30) / low30) * 100 : 0;
+      const rangePos30m = (liveOptLtp - low30) / Math.max(0.5, high30 - low30);
+      const pullbackFrom30mHighPct = high30 > 0 ? ((high30 - liveOptLtp) / high30) * 100 : 0;
+      if (range30mPct >= 12.0 && rangePos30m >= 0.88 && pullbackFrom30mHighPct < 3.5 && rvol < 1.6) {
+        return {
+          blocked: true,
+          reason: `Option at 30m maximum price zone (${Math.round(rangePos30m * 100)}% of +${range30mPct.toFixed(1)}% swing) — waiting for pullback`,
+        };
+      }
     }
 
     // Prior swing-high (double-top) resistance ceiling check:

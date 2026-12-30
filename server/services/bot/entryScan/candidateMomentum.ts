@@ -71,6 +71,7 @@ export async function evaluateCandidateMomentum(
       globalLiveQuotes[cand.instrumentKey] = {
         ...(globalLiveQuotes[cand.instrumentKey] || {}),
         ...qItem,
+        _receivedAtMs: Date.now(),
       };
     }
     if (qItem) {
@@ -79,6 +80,11 @@ export async function evaluateCandidateMomentum(
       if (totalBuy > 0 && totalSell > 0) {
         cand.bidAskRatio = Number((totalBuy / totalSell).toFixed(2));
         cand.isTopOfBookOnly = false;
+      }
+      const bestBid = Number(qItem.depth?.buy?.[0]?.price ?? 0);
+      const bestAsk = Number(qItem.depth?.sell?.[0]?.price ?? 0);
+      if (bestBid > 0 && bestAsk > bestBid && liveOptLtp > 0) {
+        cand.bidAskSpreadPct = Number((((bestAsk - bestBid) / liveOptLtp) * 100).toFixed(2));
       }
       if (Number(qItem.oi) > 0) cand.oi = Number(qItem.oi);
       if (Number(qItem.volume) > 0) cand.volume = Number(qItem.volume);
@@ -310,8 +316,11 @@ export async function evaluateCandidateMomentum(
       candMomentumOk = false;
     }
   }
-  // Protect against sudden flash drops (>12% below option chain snapshot), while allowing normal dip pullbacks!
+  // Protect against sudden flash drops (>12% below option chain snapshot) & wide illiquid bid-ask spreads!
   if (chainSnapshotLtp > 0 && liveOptLtp < chainSnapshotLtp * 0.88) {
+    candMomentumOk = false;
+  }
+  if (!isOptionSellingMode && liveOptLtp >= 15 && Number(cand.bidAskSpreadPct || 0) > 4.5) {
     candMomentumOk = false;
   }
 

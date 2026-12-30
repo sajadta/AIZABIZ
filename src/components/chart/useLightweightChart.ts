@@ -146,6 +146,8 @@ export function useLightweightChart({
 
     return () => {
       chart.remove();
+      chartRef.current = null;
+      seriesRef.current = {};
     };
   }, []);
 
@@ -170,6 +172,9 @@ export function useLightweightChart({
 
     const uniqueCandlesMap = new Map();
     displayCandles.forEach((c) => {
+      if (!Number.isFinite(c.timestamp) || !Number.isFinite(c.open) || !Number.isFinite(c.close)) {
+        return;
+      }
       const istSec = Math.floor(c.timestamp / 1000) + IST_OFFSET_SECONDS;
       uniqueCandlesMap.set(istSec, { ...c, _istSec: istSec });
     });

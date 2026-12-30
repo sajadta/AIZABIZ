@@ -43,8 +43,8 @@ export const useTradingDataFetchers = ({
   setTradeHistory,
 }: UseTradingDataFetchersParams) => {
   const fetchOptionChain = useCallback(
-    async (expiryOverride?: string, symbolOverride?: string) => {
-      setOptionChainLoading(true);
+    async (expiryOverride?: string, symbolOverride?: string, silent: boolean = false) => {
+      if (!silent) setOptionChainLoading(true);
       const token = accessToken || '';
       const headers: Record<string, string> = {};
       if (token) {
@@ -68,7 +68,7 @@ export const useTradingDataFetchers = ({
       } catch (e) {
         console.warn('Real option chain fetch notice:', e);
       } finally {
-        setOptionChainLoading(false);
+        if (!silent) setOptionChainLoading(false);
       }
     },
     [selectedSymbol, accessToken, setOptionChainLoading, setOptionChainData],

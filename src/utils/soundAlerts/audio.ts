@@ -24,9 +24,34 @@ export interface VisualLightAlert {
 }
 
 let sharedAudioCtx: AudioContext | null = null;
+let hasUserGesture = false;
+let gestureListenersAttached = false;
+
+function ensureUserGestureListeners(): void {
+  if (typeof window === 'undefined' || gestureListenersAttached || hasUserGesture) return;
+  gestureListenersAttached = true;
+  const unlock = () => {
+    hasUserGesture = true;
+    window.removeEventListener('pointerdown', unlock);
+    window.removeEventListener('keydown', unlock);
+    window.removeEventListener('touchstart', unlock);
+    if (sharedAudioCtx && sharedAudioCtx.state === 'suspended') {
+      sharedAudioCtx.resume().catch(() => {});
+    }
+  };
+  window.addEventListener('pointerdown', unlock, { once: true, passive: true });
+  window.addEventListener('keydown', unlock, { once: true, passive: true });
+  window.addEventListener('touchstart', unlock, { once: true, passive: true });
+}
+
+if (typeof window !== 'undefined') {
+  ensureUserGestureListeners();
+}
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
+  ensureUserGestureListeners();
+  if (!hasUserGesture) return null;
   const AudioCtx =
     window.AudioContext ||
     (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;

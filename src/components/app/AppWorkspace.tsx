@@ -9,6 +9,7 @@ type DesktopNavProps = React.ComponentProps<typeof AppDesktopNav>;
 interface AppWorkspaceProps {
   quotes: React.ComponentProps<typeof Watchlist>['quotes'];
   selectedSymbol: string;
+  selectedInstrumentKey?: string;
   setSelectedSymbol: (v: string) => void;
   setSelectedInstrumentKey: (v: string) => void;
   language: TabContentProps['language'];
@@ -22,6 +23,7 @@ interface AppWorkspaceProps {
     TabContentProps,
     | 'quotes'
     | 'selectedSymbol'
+    | 'selectedInstrumentKey'
     | 'setSelectedSymbol'
     | 'setSelectedInstrumentKey'
     | 'language'
@@ -36,6 +38,7 @@ interface AppWorkspaceProps {
 export const AppWorkspace: React.FC<AppWorkspaceProps> = ({
   quotes,
   selectedSymbol,
+  selectedInstrumentKey,
   setSelectedSymbol,
   setSelectedInstrumentKey,
   language,
@@ -78,6 +81,7 @@ export const AppWorkspace: React.FC<AppWorkspaceProps> = ({
         {...tabContent}
         quotes={quotes}
         selectedSymbol={selectedSymbol}
+        selectedInstrumentKey={selectedInstrumentKey}
         setSelectedSymbol={setSelectedSymbol}
         setSelectedInstrumentKey={setSelectedInstrumentKey}
         language={language}

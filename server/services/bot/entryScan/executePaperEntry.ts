@@ -1,5 +1,5 @@
 // Paper-mode entry: records the synthetic order and open position, then alerts.
-import { botLogs, paperOrders, paperPositions } from '../../../state';
+import { botLogs, globalLiveQuotes, paperOrders, paperPositions } from '../../../state';
 import { strikeDailyEntryCount } from '../antiChurn';
 import { sendTelegramNotification } from '../../notifications';
 import { savePostgresDb } from '../../persistence';
@@ -88,6 +88,14 @@ export function executePaperEntry(
     isOption: !cand.isEquityTrade,
   };
   paperPositions.push(newPaperPos);
+  if (cand.optInstrumentKey && cand.optionPrice > 0) {
+    globalLiveQuotes[cand.optInstrumentKey] = {
+      ...(globalLiveQuotes[cand.optInstrumentKey] || {}),
+      instrument_token: cand.optInstrumentKey,
+      last_price: cand.optionPrice,
+      _receivedAtMs: openMs,
+    };
+  }
   if (activePositions && activePositions !== paperPositions) {
     activePositions.push(newPaperPos);
   }

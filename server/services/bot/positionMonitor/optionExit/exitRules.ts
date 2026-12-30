@@ -23,6 +23,7 @@ export interface OptionExitRulesParams {
   isStaticSlConfirmed: boolean;
   isStaticSlBreachedNow: boolean;
   isNetRiskCapConfirmed?: boolean;
+  isTrailingSlConfirmed?: boolean;
   isInitialWiggleProtected: boolean;
   tradeAgeSeconds: number;
   openedMs: number;
@@ -32,12 +33,17 @@ export interface OptionExitRulesParams {
   isOptionClimaxReversal: boolean;
   isOption1mBreakingDown: boolean;
   isOption1mTrendIntact?: boolean;
+  has5mStructure?: boolean;
+  is5mTrendIntact?: boolean;
+  isSevereDrop?: boolean;
+  isUnderlying5mStillAligned?: boolean;
   isPeakInflectionAlert?: boolean;
   isUnderlyingAtExtremeExhaustion?: boolean;
   isUnderlyingParametersReversing: boolean;
   underlyingReversalDetails: string;
   isEodSquareOff: boolean;
   shouldEarlyReversalExit?: boolean;
+  isEarlyReversalConfirmed?: boolean;
   liveParameterReason?: string;
 }
 
@@ -68,6 +74,7 @@ export function evaluateOptionExitRules(p: OptionExitRulesParams): OptionExitRul
     isStaticSlConfirmed,
     isStaticSlBreachedNow,
     isNetRiskCapConfirmed = true,
+    isTrailingSlConfirmed = true,
     isInitialWiggleProtected,
     tradeAgeSeconds,
     openedMs,
@@ -76,11 +83,16 @@ export function evaluateOptionExitRules(p: OptionExitRulesParams): OptionExitRul
     isOptionClimaxReversal,
     isOption1mBreakingDown,
     isOption1mTrendIntact = true,
+    has5mStructure = false,
+    is5mTrendIntact = isOption1mTrendIntact,
+    isSevereDrop = false,
+    isUnderlying5mStillAligned = false,
     isPeakInflectionAlert = false,
     isUnderlyingAtExtremeExhaustion = false,
     isUnderlyingParametersReversing,
     underlyingReversalDetails,
     shouldEarlyReversalExit = false,
+    isEarlyReversalConfirmed = true,
     liveParameterReason = '',
   } = p;
 
@@ -89,24 +101,31 @@ export function evaluateOptionExitRules(p: OptionExitRulesParams): OptionExitRul
   const effectivePeakNet = Math.max(posNetPnL, Number(peakNetProfit || 0));
 
   // 1. Hard rupee risk cap (brokerage-aware net cap with 3.5s anti-wick confirmation), stagnation time-stop cut & early reversal cut
+  const dynamicRiskUnit = Math.max(roundTripTax * 2.5, maxAllowedRupeeLoss);
   const netRiskCapBreachedNow =
     roundTripTax > 0 &&
     posNetPnL <= -maxAllowedRupeeLoss &&
-    posPnL <= -Math.max(200, roundTripTax * 2.5) &&
+    posPnL <= -Math.max(1, roundTripTax * 2.5) &&
     tradeAgeSeconds >= 25 &&
     !isInitialWiggleProtected;
   const netRiskCapExceeded =
     netRiskCapBreachedNow &&
     (isNetRiskCapConfirmed || posNetPnL <= -maxAllowedRupeeLoss * 1.15);
+  const isIntact5mHold = has5mStructure && is5mTrendIntact && !isSevereDrop;
   const stagnationLossCutTriggered =
     tradeAgeSeconds >= 420 &&
     peakGainPct < 1.5 &&
     posPnL < 0 &&
-    posNetPnL <= -Math.max(180, maxAllowedRupeeLoss * 0.45) &&
+    posNetPnL <= -Math.round(dynamicRiskUnit * 0.45) &&
     isUnderlyingParametersReversing &&
+    !isUnderlying5mStillAligned &&
     (isOption1mBreakingDown || !isOption1mTrendIntact);
-  if (
+  const allowEarlyReversalExit =
     shouldEarlyReversalExit &&
+    isEarlyReversalConfirmed &&
+    (!isIntact5mHold || pnlPercent <= -10.5);
+  if (
+    allowEarlyReversalExit &&
     tradeAgeSeconds >= 90 &&
     (posPnL < 0 || ltp <= pos.buyPrice * 1.03)
   ) {
@@ -128,7 +147,7 @@ export function evaluateOptionExitRules(p: OptionExitRulesParams): OptionExitRul
     isStaticSlConfirmed ||
     netRiskCapExceeded ||
     (posPnL <= -maxAllowedRupeeLoss && !isInitialWiggleProtected && isStaticSlBreachedNow) ||
-    posPnL <= -maxAllowedRupeeLoss * 1.25
+    (tradeAgeSeconds >= 10 && posPnL <= -maxAllowedRupeeLoss * 1.25)
   ) {
     shouldSell = true;
     const execPx = netRiskCapExceeded && !isStaticSlBreachedNow ? ltp : Math.max(ltp, staticStopLossPrice);
@@ -144,7 +163,7 @@ export function evaluateOptionExitRules(p: OptionExitRulesParams): OptionExitRul
     !shouldSell &&
     botConfig.trailingStopLoss &&
     ltp <= dynamicStopLossPrice &&
-    (hasActiveTrailingRatchet || isStaticSlConfirmed)
+    (hasActiveTrailingRatchet ? isTrailingSlConfirmed : isStaticSlConfirmed)
   ) {
     shouldSell = true;
     const execPx =
@@ -162,16 +181,21 @@ export function evaluateOptionExitRules(p: OptionExitRulesParams): OptionExitRul
   }
 
   // 3. Top-climax peak harvester (captures top reversals & ATR pullbacks after meaningful runner profit)
-  // Scale rupee triggers by R-multiple (maxAllowedRupeeLoss) so multi-lot ₹1L+ positions aren't
-  // harvested early on tiny % moves, and never exit a healthy pullback while the rally trend stays intact.
-  const minHarvestNetProfit = isMicroDeployedOpt ? 90 : Math.max(250, Math.round(maxAllowedRupeeLoss * 0.45));
-  const harvesterNetTrigger = isMicroDeployedOpt ? 260 : Math.max(850, Math.round(maxAllowedRupeeLoss * 1.4));
-  const deepHarvesterNetTrigger = isMicroDeployedOpt ? 600 : Math.max(1500, Math.round(maxAllowedRupeeLoss * 2.0));
+  // Scale all harvest triggers purely by R-multiple & brokerage (zero fixed rupee thresholds).
+  const minHarvestNetProfit = Math.round(Math.max(roundTripTax * 1.5, dynamicRiskUnit * 0.45));
+  const harvesterNetTrigger = Math.round(dynamicRiskUnit * (isMicroDeployedOpt ? 1.1 : 1.4));
+  const deepHarvesterNetTrigger = Math.round(dynamicRiskUnit * (isMicroDeployedOpt ? 1.8 : 2.0));
   const climaxPullbackPct = Math.max(4.0, Number((dynamicPeakPullbackPct * 1.45).toFixed(2)));
   const inflectionPullbackPct = Math.max(4.8, Number((dynamicPeakPullbackPct * 1.65).toFixed(2)));
   const deepPeakPullbackPct = Math.max(7.5, Number((dynamicPeakPullbackPct * 2.6).toFixed(2)));
   const isMomentumWeakeningAtPeak =
     !isOption1mTrendIntact || isOption1mBreakingDown || isUnderlyingParametersReversing || isOptionClimaxReversal;
+  const underlyingHarvesterPullbackPct =
+    isIntact5mHold && isUnderlying5mStillAligned
+      ? deepPeakPullbackPct
+      : isIntact5mHold
+        ? Math.max(6.5, Number((inflectionPullbackPct + 1.5).toFixed(2)))
+        : inflectionPullbackPct;
   if (
     !shouldSell &&
     (peakGainPct >= 16.0 || effectivePeakNet >= harvesterNetTrigger) &&
@@ -181,7 +205,7 @@ export function evaluateOptionExitRules(p: OptionExitRulesParams): OptionExitRul
       ((peakGainPct >= 28.0 || effectivePeakNet >= deepHarvesterNetTrigger) &&
         dropFromPeakPct >= deepPeakPullbackPct &&
         isMomentumWeakeningAtPeak) ||
-      (isUnderlyingParametersReversing && dropFromPeakPct >= inflectionPullbackPct))
+      (isUnderlyingParametersReversing && dropFromPeakPct >= underlyingHarvesterPullbackPct))
   ) {
     shouldSell = true;
     const topReason = isOptionClimaxReversal
@@ -200,19 +224,18 @@ export function evaluateOptionExitRules(p: OptionExitRulesParams): OptionExitRul
     sellReason = `Strict Stop Loss hit (${pnlPercent.toFixed(2)}%) for ${pos.symbol}. Squaring off to prevent further loss.`;
   }
 
-  // 5. Pre-emptive profit lock on underlying reversal
-  const reversalLockNetTrigger = isMicroDeployedOpt
-    ? 200
-    : Math.max(650, Math.round(maxAllowedRupeeLoss * 1.1));
+  // 5. Pre-emptive profit lock on underlying reversal (100% dynamic R-multiple)
+  const reversalLockNetTrigger = Math.round(dynamicRiskUnit * (isMicroDeployedOpt ? 0.9 : 1.1));
+  const reversalLockMinDropPct = isIntact5mHold ? (isUnderlying5mStillAligned ? 8.5 : 6.5) : 4.2;
   if (
     !shouldSell &&
     (peakGainPct >= 12.0 || effectivePeakNet >= reversalLockNetTrigger) &&
     posNetPnL > 0 &&
-    dropFromPeakPct >= 4.2 &&
+    dropFromPeakPct >= reversalLockMinDropPct &&
     isUnderlyingParametersReversing
   ) {
     shouldSell = true;
-    sellReason = `[SUBSTANTIAL PROFIT REVERSAL LOCK] ${underlyingReversalDetails}. Secured +₹${posNetPnL.toFixed(2)} net profit before reversal!`;
+    sellReason = `[SUBSTANTIAL PROFIT REVERSAL LOCK] ${underlyingReversalDetails}${has5mStructure ? ` (${is5mTrendIntact ? `severe ${dropFromPeakPct.toFixed(1)}% drop` : '5m trend broken'})` : ''}. Secured +₹${posNetPnL.toFixed(2)} net profit before reversal!`;
   }
 
   // 6. Post-entry theta stagnation shield (expiry-aware; on non-0DTE days only exit if trend weakens)
@@ -222,7 +245,7 @@ export function evaluateOptionExitRules(p: OptionExitRulesParams): OptionExitRul
   const nowIstMinutes = (new Date().getUTCHours() * 60 + new Date().getUTCMinutes() + 330) % 1440;
   const isExpiryAfternoon = isActualExpiryDay && nowIstMinutes >= 13 * 60 + 30;
   const maxStagnationHoldMs = isExpiryAfternoon ? 8 * 60 * 1000 : 18 * 60 * 1000;
-  const stagnationMinNet = isMicroDeployedOpt ? 70 : 250;
+  const stagnationMinNet = Math.round(Math.max(roundTripTax * 1.2, dynamicRiskUnit * 0.2));
   const isStagnationExitAllowed =
     isExpiryAfternoon || isUnderlyingParametersReversing || !isOption1mTrendIntact;
   if (
@@ -240,9 +263,9 @@ export function evaluateOptionExitRules(p: OptionExitRulesParams): OptionExitRul
   }
 
   // 7. Forecasted maximum runway harvest
-  const targetReachMinNetPnL = isMicroDeployedOpt ? 80 : 180;
+  const targetReachMinNetPnL = Math.round(Math.max(roundTripTax * 1.0, dynamicRiskUnit * 0.15));
   const isTargetReached = isShortPosition
-    ? ltp <= forecastedMaxPrice && posPnL >= (isMicroDeployedOpt ? 160 : 500)
+    ? ltp <= forecastedMaxPrice && posPnL >= Math.max(roundTripTax * 2.0, dynamicRiskUnit * 0.35)
     : ltp >= forecastedMaxPrice && peakGainPct >= 18.0 && posNetPnL >= targetReachMinNetPnL;
   if (
     !shouldSell &&

@@ -2,6 +2,8 @@ import React from 'react';
 import { ErrorBoundary } from '../../ErrorBoundary';
 import { GeminiAiAdvisor } from '../../GeminiAiAdvisor';
 import { LiveAiSupport } from '../../LiveAiSupport';
+import { MarketIntelPanel } from '../../ai/MarketIntelPanel';
+import { AizaQuantPanel } from '../../ai/AizaQuantPanel';
 import type { GeminiMarketAnalysis, Language, StockQuote, UpstoxApiConfig } from '../../../types';
 
 interface AiTabProps {
@@ -24,6 +26,12 @@ export const AiTab: React.FC<AiTabProps> = ({
   geminiAnalysis,
 }) => (
   <div className="h-full w-full max-w-full min-w-0 overflow-y-auto smooth-scroll grid grid-cols-1 lg:grid-cols-2 gap-4 pb-28 lg:pb-4">
+    <ErrorBoundary fallbackTitle="AIZA-QUANT PULSE പാനലിൽ പിശക് (Quant Pulse Error)">
+      <AizaQuantPanel language={language} />
+    </ErrorBoundary>
+    <ErrorBoundary fallbackTitle="ഗ്ലോബൽ മാക്രോ & Google വാർത്താ പാനലിൽ പിശക് (Macro Intel Error)">
+      <MarketIntelPanel language={language} />
+    </ErrorBoundary>
     <ErrorBoundary fallbackTitle="AI മാർക്കറ്റ് അഡ്വൈസർ ലോഡ് ചെയ്യുന്നതിൽ പിശക് (AI Advisor Error)">
       <GeminiAiAdvisor
         analysis={geminiAnalysis}

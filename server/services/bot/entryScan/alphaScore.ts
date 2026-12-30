@@ -12,6 +12,7 @@ export interface AlphaScoreInput {
   rvol?: number;
   confidenceScore?: number;
   isOptionSellingEntry?: boolean;
+  macroBiasMultiplier?: number;
 }
 
 export interface AlphaScoreResult {
@@ -31,6 +32,7 @@ export const computeAlphaScore = ({
   rvol,
   confidenceScore,
   isOptionSellingEntry = false,
+  macroBiasMultiplier = 1.0,
 }: AlphaScoreInput): AlphaScoreResult => {
   const targetPoints = isOptionSellingEntry
     ? optionPrice - effectiveTarget1
@@ -45,14 +47,16 @@ export const computeAlphaScore = ({
   const mtfStatusBonus = hasMtfConfirmation ? 1.35 : 1.0;
   const rvolMultiplier = Math.min(2.0, Math.max(0.8, Number(rvol || 1.15)));
   const confidence = Number(confidenceScore || 85);
+  const clampedMacroMult = Math.min(1.25, Math.max(0.65, Number(macroBiasMultiplier || 1.0)));
 
   return {
     expectedNetProfit: expNetProfit,
     profitYield,
     alphaOpportunityScore: Number(
       (
-        expNetProfit * (confidence / 100) * mtfStatusBonus * rvolMultiplier +
-        profitYield * 120
+        (expNetProfit * (confidence / 100) * mtfStatusBonus * rvolMultiplier +
+          profitYield * 120) *
+        clampedMacroMult
       ).toFixed(2),
     ),
   };

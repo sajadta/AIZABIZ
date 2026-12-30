@@ -52,6 +52,12 @@ export interface LiveParameterAuditMetrics {
   putWallStrike: number;
   underlyingLtp: number;
   nearOiWall: boolean;
+  volumeExhausting?: boolean;
+  volumeGainPct?: number;
+  oiAdverseBuildup?: boolean;
+  oiChangePctSinceEntry?: number;
+  ivExpanding?: boolean;
+  thetaDecayHeavy?: boolean;
 }
 
 export interface LiveParameterAuditResult {
@@ -79,6 +85,9 @@ export interface LiveParameterEvaluationInput {
   isOption1mTrendIntact: boolean;
   isOptionClimaxReversal: boolean;
   isOption1mBreakingDown: boolean;
+  has5mStructure?: boolean;
+  is5mTrendIntact?: boolean;
+  isSevereDrop?: boolean;
   liveChainMetrics?: LiveChainOptionMetrics;
 }
 
@@ -95,6 +104,9 @@ export function evaluateLivePositionParameters(
     isOption1mTrendIntact,
     isOptionClimaxReversal,
     isOption1mBreakingDown,
+    has5mStructure = false,
+    is5mTrendIntact = isOption1mTrendIntact,
+    isSevereDrop = false,
     liveChainMetrics,
   } = input;
 
@@ -223,11 +235,29 @@ export function evaluateLivePositionParameters(
     regimeMl = 'പരാമീറ്റർ റിവേഴ്സൽ — SL മുറുക്കി (Auto-SL Tighten)';
     shouldTightenSl = true;
     slTightenFactor = pnlPercent > 3 ? 0.985 : 0.97;
+    const isProtectedByIntact5m = has5mStructure && is5mTrendIntact && !isSevereDrop;
+    const isUnconfirmedOrderBookOnly =
+      sellerWallForming &&
+      !ivCrushing &&
+      !isUnderlyingParametersReversing &&
+      !isOption1mBreakingDown &&
+      isOption1mTrendIntact;
+    const isTripleConfirmedBreakdown =
+      sellerWallForming &&
+      (ivSoftDrop || ivCrushing) &&
+      isOption1mBreakingDown &&
+      isUnderlyingParametersReversing;
     shouldEarlyReversalExit =
       tradeAgeSeconds >= 45 &&
-      (pnlPercent <= -4 ||
-        (sellerWallForming && ivCrushing && isUnderlyingParametersReversing) ||
-        (reversalScore >= 5 && isOption1mBreakingDown));
+      (isUnconfirmedOrderBookOnly
+        ? pnlPercent <= -10.5
+        : isProtectedByIntact5m
+          ? pnlPercent <= -10.5 ||
+            (isTripleConfirmedBreakdown && pnlPercent <= -4.5) ||
+            (sellerWallForming && ivCrushing && isUnderlyingParametersReversing && pnlPercent <= -4)
+          : pnlPercent <= -4 ||
+            (sellerWallForming && ivCrushing && isUnderlyingParametersReversing) ||
+            (reversalScore >= 5 && isOption1mBreakingDown));
     const issues: string[] = [];
     if (sellerWallForming) issues.push(`Seller wall (${bidAskRatio.toFixed(2)}x)`);
     if (ivCrushing) issues.push(`IV drop (${ivChangePct.toFixed(1)}%)`);
@@ -235,7 +265,7 @@ export function evaluateLivePositionParameters(
     if (volumeExhausting) issues.push('Volume fade');
     if (oiAdverseBuildup) issues.push(`Adverse OI (+${Math.round((oiDeltaSinceEntry / Math.max(1, entryOi)) * 100)}%)`);
     if (isUnderlyingParametersReversing) issues.push('Underlying flip');
-    if (isOption1mBreakingDown) issues.push('1m breakdown');
+    if (isOption1mBreakingDown) issues.push(has5mStructure ? '5m breakdown' : '1m breakdown');
     reasonEn = `${issues.join(' + ') || 'Live parameter reversal'} — SL tightened to protect capital/profit.`;
     reasonMl = `${issues.join(' + ') || 'ലൈവ് പരാമീറ്ററുകൾ തിരിഞ്ഞു'} — ലാഭം/മൂലധനം സംരക്ഷിക്കാൻ Auto-SL മുറുക്കി.`;
   } else if (
@@ -319,6 +349,15 @@ export function evaluateLivePositionParameters(
       putWallStrike,
       underlyingLtp,
       nearOiWall,
+      volumeExhausting,
+      volumeGainPct: hasLiveVolume ? Number((volumeGainRatio * 100).toFixed(1)) : undefined,
+      oiAdverseBuildup,
+      oiChangePctSinceEntry:
+        hasLiveOiDelta && entryOi > 0
+          ? Number(((oiDeltaSinceEntry / entryOi) * 100).toFixed(1))
+          : undefined,
+      ivExpanding,
+      thetaDecayHeavy,
     },
     updatedAt: new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' }),
   };

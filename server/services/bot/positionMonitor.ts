@@ -21,8 +21,14 @@ export async function monitorActivePositions(ctx: {
       );
     }
     if (quoteObj && Number(quoteObj.last_price) > 0) {
-      // Fix: Do not update currentLTP if it is ridiculously higher than buyPrice for options (to prevent 5 lakh profit glitch)
-      if (pos.isOption && quoteObj.last_price > pos.buyPrice * 50) {
+      const openedAtMsNum = Number(pos.openedAtMs || 0);
+      const quoteReceivedAtMs = Number(quoteObj._receivedAtMs || 0);
+      const isStalePreEntryQuote =
+        openedAtMsNum > 0 && quoteReceivedAtMs > 0 && quoteReceivedAtMs < openedAtMsNum;
+      // Fix: Do not update currentLTP from a pre-entry stale quote OR an underlying index price spike (>50x buyPrice)
+      if (isStalePreEntryQuote) {
+        quoteObj = undefined;
+      } else if (pos.isOption && quoteObj.last_price > pos.buyPrice * 50) {
         // Probably underlying index price instead of option premium
       } else {
         pos.currentLTP = Number(quoteObj.last_price);

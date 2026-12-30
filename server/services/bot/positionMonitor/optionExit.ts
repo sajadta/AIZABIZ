@@ -15,7 +15,7 @@ import { resilientFetchJson } from '../../../lib/http';
 import { sendTelegramNotification } from '../../notifications';
 import { calculateTradeCharges } from '../../../../src/utils/indicators';
 import { fetchLiveUpstoxCharges } from '../../../lib/charges';
-import { getUnderlyingOptionInstrumentKey } from '../../../lib/instruments';
+import { getUnderlyingOptionInstrumentKey, getNextExpiry, resolveRealOptionContractMetadata } from '../../../lib/instruments';
 import { computeChainOiMetrics } from '../entryScan/chainMetrics';
 import { decideOptionExit } from './optionExit/decideExit';
 import type { LiveChainOptionMetrics } from './optionExit/liveParameterAnalysis';
@@ -133,13 +133,34 @@ export async function monitorOptionPosition(
   pos.highestLTP = Math.max(pos.highestLTP || pos.buyPrice, ltp);
 
   // Keep Greeks (Delta, Gamma, Theta, IV), OI Change, and OI Walls LIVE during the rally
-  // and before exit — even after the underlying signal turns HOLD (when selectOptionStrike stops running).
-  if (token && pos.instrumentKey && pos.expiryDate) {
+  // and before exit — even after the underlying signal turns HOLD (when selectOptionStrike stops running)
+  // or for manually entered option trades that did not record expiryDate on entry.
+  if (token && pos.instrumentKey) {
+    if (!pos.underlyingInstrumentKey && pos.symbol) {
+      const inferredUnderlying = getUnderlyingOptionInstrumentKey(String(pos.symbol || ''));
+      if (inferredUnderlying) pos.underlyingInstrumentKey = inferredUnderlying;
+    }
+    if (!pos.expiryDate && pos.symbol) {
+      const meta = await resolveRealOptionContractMetadata(
+        String(pos.symbol),
+        token,
+        pos.instrumentKey,
+      ).catch(() => null);
+      if (meta?.expiryDate) {
+        pos.expiryDate = meta.expiryDate;
+      } else {
+        pos.expiryDate = getNextExpiry(String(pos.symbol));
+      }
+      if (meta?.underlyingInstrumentKey && !pos.underlyingInstrumentKey) {
+        pos.underlyingInstrumentKey = meta.underlyingInstrumentKey;
+      }
+    }
     const chainUnderlyingKey =
       pos.underlyingInstrumentKey || getUnderlyingOptionInstrumentKey(String(pos.symbol || ''));
-    const chainCacheKey = chainUnderlyingKey ? `${chainUnderlyingKey}_${pos.expiryDate}` : '';
+    const chainCacheKey =
+      chainUnderlyingKey && pos.expiryDate ? `${chainUnderlyingKey}_${pos.expiryDate}` : '';
     const cachedChain = chainCacheKey ? optionChainCache[chainCacheKey] : undefined;
-    if (chainCacheKey && (!cachedChain || Date.now() - (cachedChain.timestamp || 0) > 12_000)) {
+    if (chainCacheKey && (!cachedChain || Date.now() - (cachedChain.timestamp || 0) > 3_000)) {
       try {
         const chJson: any = await resilientFetchJson(
           `https://api.upstox.com/v2/option/chain?instrument_key=${encodeURIComponent(chainUnderlyingKey)}&expiry_date=${encodeURIComponent(String(pos.expiryDate).slice(0, 10))}`,

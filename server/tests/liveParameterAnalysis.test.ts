@@ -249,3 +249,122 @@ test('evaluateLivePositionParameters keeps 6.5% room on lone IV -9% cooling but 
   assert.equal(multiExhaustion.shouldTightenSl, true);
   assert.equal(multiExhaustion.slTightenFactor, 0.975);
 });
+
+test('evaluateLivePositionParameters blocks early reversal exit on mild -5% dip while 5m structure is intact, allows on severe drop or broken 5m', () => {
+  const shared = {
+    pos: {
+      buyPrice: 100,
+      symbol: 'NIFTY 25000 CE',
+      entryDelta: 0.48,
+      entryIv: 20,
+      entryBidAskRatio: 1.2,
+    },
+    highestLtp: 101,
+    tradeAgeSeconds: 110,
+    isCallOption: true,
+    isUnderlyingParametersReversing: true,
+    isOption1mTrendIntact: true,
+    isOptionClimaxReversal: false,
+    isOption1mBreakingDown: false,
+    has5mStructure: true,
+    liveChainMetrics: {
+      delta: 0.4,
+      iv: 18.0, // -10% cooling
+      bidAskRatio: 0.55, // Seller wall
+      callWallStrike: 25020,
+      underlyingLtp: 24995,
+    },
+  };
+
+  // Mild -5% dip with 5m structure still intact -> do NOT early-exit
+  const holdIntact5m = evaluateLivePositionParameters({
+    ...shared,
+    ltp: 95,
+    pnlPercent: -5,
+    is5mTrendIntact: true,
+    isSevereDrop: false,
+  });
+  assert.equal(holdIntact5m.shouldEarlyReversalExit, false);
+
+  // Broken 5m structure at -5% -> allow early exit
+  const exitBroken5m = evaluateLivePositionParameters({
+    ...shared,
+    ltp: 95,
+    pnlPercent: -5,
+    is5mTrendIntact: false,
+    isOption1mTrendIntact: false,
+    isSevereDrop: false,
+  });
+  assert.equal(exitBroken5m.shouldEarlyReversalExit, true);
+
+  // Severe -9% drop -> allow early exit immediately even if 5m bar hasn't closed red
+  const exitSevere = evaluateLivePositionParameters({
+    ...shared,
+    ltp: 91,
+    pnlPercent: -9,
+    is5mTrendIntact: true,
+    isSevereDrop: true,
+  });
+  assert.equal(exitSevere.shouldEarlyReversalExit, true);
+});
+
+test('evaluateLivePositionParameters does not early-exit on solo order-book seller flicker while trend stays intact', () => {
+  const flicker = evaluateLivePositionParameters({
+    pos: {
+      buyPrice: 395,
+      symbol: 'SENSEX 82800 CE',
+      entryDelta: 0.47,
+      entryIv: 14.2,
+      entryBidAskRatio: 1.0,
+    },
+    ltp: 377.8,
+    highestLtp: 404.15,
+    pnlPercent: -4.35,
+    tradeAgeSeconds: 167,
+    isCallOption: true,
+    isUnderlyingParametersReversing: false,
+    isOption1mTrendIntact: true,
+    isOptionClimaxReversal: false,
+    isOption1mBreakingDown: false,
+    liveChainMetrics: {
+      delta: 0.44,
+      iv: 14.0,
+      bidAskRatio: 0.25, // solo snapshot flicker
+      callWallStrike: 83200,
+      underlyingLtp: 82780,
+    },
+  });
+  assert.equal(flicker.shouldEarlyReversalExit, false);
+});
+
+test('evaluateLivePositionParameters prevents Dec 28 T12 MIDCPNIFTY 14200 CE (-8.25%) shakeout while 5m structure stays intact', () => {
+  const t12Dip = evaluateLivePositionParameters({
+    pos: {
+      buyPrice: 66.05,
+      symbol: 'MIDCPNIFTY 14200 CE',
+      entryDelta: 0.48,
+      entryIv: 16.5,
+      entryBidAskRatio: 1.0,
+    },
+    ltp: 60.6,
+    highestLtp: 67.95,
+    pnlPercent: -8.25,
+    tradeAgeSeconds: 590,
+    isCallOption: true,
+    isUnderlyingParametersReversing: true,
+    isOption1mTrendIntact: true,
+    isOptionClimaxReversal: false,
+    isOption1mBreakingDown: false,
+    has5mStructure: true,
+    is5mTrendIntact: true,
+    isSevereDrop: false,
+    liveChainMetrics: {
+      delta: 0.41,
+      iv: 16.3, // no IV crush
+      bidAskRatio: 0.5, // seller wall
+      callWallStrike: 14250,
+      underlyingLtp: 14195,
+    },
+  });
+  assert.equal(t12Dip.shouldEarlyReversalExit, false);
+});

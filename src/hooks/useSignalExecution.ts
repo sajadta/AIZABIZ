@@ -23,7 +23,9 @@ interface UseSignalExecutionParams {
   maxCapitalPerTrade?: number;
   paperAccountBalance: number;
   setBotLogs: React.Dispatch<React.SetStateAction<BotLog[]>>;
-  handlePlaceOrder: (payload: PlaceOrderPayload) => void | Promise<void>;
+  handlePlaceOrder: (
+    payload: PlaceOrderPayload,
+  ) => Promise<{ success: boolean; error?: string } | void> | void;
 }
 
 // Executes an analysed signal with the live Upstox lot size and the same capital
@@ -118,9 +120,12 @@ export const useSignalExecution = ({
       const affordableLots = lotCalc.affordableLots;
       const qty = isOptionTrade ? affordableLots * baseLot : baseLot;
 
-      // For Option buying (both CE and PE), transactionType is ALWAYS 'BUY'!
+      const isOptionSellingSignal =
+        sig.institutionalQuantAnalysis?.optionExecutionSide === 'OPTION_SELLING';
       const txType: OrderTransactionType = isOptionTrade
-        ? 'BUY'
+        ? isOptionSellingSignal
+          ? 'SELL'
+          : 'BUY'
         : sig.signalType === 'SELL'
           ? 'SELL'
           : 'BUY';

@@ -55,8 +55,8 @@ export const QuantPillars: React.FC<QuantPillarsProps> = ({ language }) => (
           </div>
           <p className="text-[10px] text-slate-300 mt-1 leading-snug">
             {language === 'ml'
-              ? 'Nifty, BankNifty, Sensex, FinNifty, Midcap എന്നിവയെല്ലാം ഒരേസമയം സ്കാൻ ചെയ്ത് ഏറ്റവും ഉയർന്ന ലാഭം തരുന്നതിൽ മാത്രം ട്രേഡ് ചെയ്യുന്നു.'
-              : 'Scans Nifty, BankNifty, Sensex, FinNifty simultaneously; executes only where alpha is highest.'}
+              ? 'Nifty, BankNifty, Sensex, FinNifty, MidcpNifty, Bankex എന്നിവയെല്ലാം ഒരേസമയം സ്കാൻ ചെയ്ത് ഏറ്റവും ഉയർന്ന ലാഭം തരുന്നതിൽ മാത്രം ട്രേഡ് ചെയ്യുന്നു.'
+              : 'Scans Nifty, BankNifty, Sensex, FinNifty, MidcpNifty & Bankex simultaneously; executes only where alpha is highest.'}
           </p>
         </div>
         {/* Pillar 3: Direction & Strike Picker */}

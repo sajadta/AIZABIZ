@@ -59,29 +59,39 @@ export async function handleShortOptionExit(
   pos.highestNetPnl = Math.max(pos.highestNetPnl || 0, shortNetPnL, peakShortNet);
 
   // For Option Selling: Profit increases as Option Premium decays toward ₹0!
-  // Cap max loss at ₹400 or +15% premium spike; once net profit >= ₹160, lock trailing buy-back stop below entry price!
-  const maxShortLossCap = 400;
+  // 100% dynamic scaling from position premium value & brokerage (zero fixed rupee numbers).
+  const shortNotional = Math.max(1, pos.buyPrice * qtyShort);
+  const maxShortLossCap = Math.round(
+    Math.max(shortCharges.roundTripCharges * 4, shortNotional * 0.05),
+  );
   const staticShortStopPrice = Math.min(
     pos.buyPrice * 1.15,
     pos.buyPrice + maxShortLossCap / qtyShort,
   );
-  const breakEvenShortPrice = pos.buyPrice - (shortCharges.roundTripCharges + 35) / qtyShort;
+  const breakEvenShortPrice = pos.buyPrice - (shortCharges.roundTripCharges * 1.3) / qtyShort;
+  const shortCostLockTrigger = Math.max(shortCharges.roundTripCharges * 2.2, maxShortLossCap * 0.4);
+  const shortProfitLockTrigger = Math.max(
+    shortCharges.roundTripCharges * 3.5,
+    maxShortLossCap * 0.85,
+  );
+  const shortTightLockTrigger = maxShortLossCap * 1.8;
   let dynamicShortStopPrice = staticShortStopPrice;
-  if (pos.highestNetPnl >= 350) {
-    const lockRatio = pos.highestNetPnl >= 800 ? 0.85 : 0.72;
+  if (pos.highestNetPnl >= shortProfitLockTrigger) {
+    const lockRatio = pos.highestNetPnl >= shortTightLockTrigger ? 0.85 : 0.72;
     dynamicShortStopPrice = Math.min(
       breakEvenShortPrice,
       pos.buyPrice - (pos.buyPrice - (pos.lowestLTP || ltpShort)) * lockRatio,
     );
-  } else if (pos.highestNetPnl >= 160) {
+  } else if (pos.highestNetPnl >= shortCostLockTrigger) {
     dynamicShortStopPrice = breakEvenShortPrice;
   }
   const prevShortStop = Number(pos.lockedStopLossPrice || staticShortStopPrice);
   dynamicShortStopPrice = Number(Math.min(prevShortStop, dynamicShortStopPrice).toFixed(2));
   pos.lockedStopLossPrice = dynamicShortStopPrice;
   pos.stopLoss = dynamicShortStopPrice;
-  const shortTargetPrice = Number(Math.max(1, pos.buyPrice * 0.55).toFixed(2));
+  const shortTargetPrice = Number(Math.max(0.05, pos.buyPrice * 0.55).toFixed(2));
   pos.target = shortTargetPrice;
+  const isDecayTargetHit = ltpShort <= shortTargetPrice && ltpShort < pos.buyPrice && shortNetPnL > 0;
 
   pos.liveTrajectoryRadar = {
     nextMomentState:
@@ -97,7 +107,7 @@ export async function handleShortOptionExit(
     dynamicStopLossPrice: dynamicShortStopPrice,
     dynamicTargetPrice: shortTargetPrice,
     protectedNetFloor:
-      pos.highestNetPnl >= 160
+      pos.highestNetPnl >= shortCostLockTrigger
         ? Math.round(
             (pos.buyPrice - dynamicShortStopPrice) * qtyShort - shortCharges.roundTripCharges,
           )
@@ -111,7 +121,7 @@ export async function handleShortOptionExit(
   if (
     (isEodSquareOff && !isBtstHoldRecommended) ||
     ltpShort >= dynamicShortStopPrice ||
-    ltpShort <= shortTargetPrice
+    isDecayTargetHit
   ) {
     const isPaperShort = pos.mode === 'PAPER_TRADING' || paperPositions.some((p) => p.id === pos.id);
     const exitPx =
@@ -121,20 +131,36 @@ export async function handleShortOptionExit(
     const exitCharges = calculateTradeCharges(exitPx, qtyShort, true, pos.buyPrice, pos.instrumentKey || pos.symbol);
     const finalGross = Number(((pos.buyPrice - exitPx) * qtyShort).toFixed(2));
     const finalNet = Number((finalGross - exitCharges.roundTripCharges).toFixed(2));
+    const formattedSignedNet = `${finalNet >= 0 ? '+' : '-'}₹${Math.abs(finalNet).toFixed(2)}`;
 
     const shortExitReason =
-      ltpShort <= shortTargetPrice
-        ? `[OPTION SELLING THETA TARGET HIT] ${pos.symbol} decayed from ₹${pos.buyPrice} to ₹${exitPx} -> Locked +₹${finalNet.toFixed(2)} Net Profit!`
+      isDecayTargetHit && finalNet > 0
+        ? `[OPTION SELLING THETA TARGET HIT] ${pos.symbol} decayed from ₹${pos.buyPrice} to ₹${exitPx} -> Locked ${formattedSignedNet} Net Profit!`
         : finalNet >= 0
-          ? `[OPTION SELLING TRAILING SL LOCKED] ${pos.symbol} exited at ₹${exitPx} -> Locked +₹${finalNet.toFixed(2)} Net Profit!`
-          : `[OPTION SELLING STOP-LOSS CAP] ${pos.symbol} rose to ₹${exitPx} (SL ₹${dynamicShortStopPrice}) -> Capped loss early!`;
+          ? `[OPTION SELLING TRAILING SL LOCKED] ${pos.symbol} exited at ₹${exitPx} -> Locked ${formattedSignedNet} Net Profit!`
+          : `[OPTION SELLING STOP-LOSS CAP] ${pos.symbol} rose to ₹${exitPx} (SL ₹${dynamicShortStopPrice}) -> Net ${formattedSignedNet} (Capped loss early!)`;
 
     let exitSucceeded = false;
 
     if (isPaperShort) {
       const closedShort = paperPositions.find((p) => p.id === pos.id);
+      const targetPosId = closedShort?.id || pos.id;
+      const alreadyClosedInRecords =
+        Boolean(targetPosId) &&
+        (paperOrders.some(
+          (o) =>
+            o.positionId === targetPosId &&
+            (o.transactionType === 'BUY' || o.type === 'BUY') &&
+            (o.mode === 'PAPER_TRADING' || !o.mode),
+        ) ||
+          paperTradeHistory.some((t) => t.id === targetPosId));
+      if (!closedShort && alreadyClosedInRecords) {
+        return false;
+      }
       if (closedShort) {
+        closedShort.type = 'SELL';
         closedShort.sellPrice = exitPx;
+        closedShort.currentLTP = exitPx;
         closedShort.realizedPnL = finalGross;
         closedShort.brokerageCharges = exitCharges.roundTripCharges;
         closedShort.netRealizedPnL = finalNet;
@@ -146,7 +172,7 @@ export async function handleShortOptionExit(
       paperOrders.unshift({
         id: 'ORD' + Date.now(),
         orderId: 'PAP_' + Date.now().toString().slice(-6),
-        positionId: closedShort?.id || pos.id,
+        positionId: targetPosId,
         symbol: pos.symbol,
         instrumentKey: pos.instrumentKey,
         transactionType: 'BUY',
@@ -171,16 +197,22 @@ export async function handleShortOptionExit(
         (o) =>
           (o.mode === 'PAPER_TRADING' || !o.mode) &&
           (o.transactionType === 'SELL' || o.type === 'SELL') &&
-          (o.positionId === (closedShort?.id || pos.id) || (o.symbol === pos.symbol && !o.sellPrice)),
+          (o.positionId === targetPosId ||
+            (!o.positionId && o.symbol === pos.symbol && !o.sellPrice)),
       );
       if (matchingSellOrder) {
-        matchingSellOrder.positionId = closedShort?.id || pos.id;
+        matchingSellOrder.positionId = targetPosId;
         matchingSellOrder.sellPrice = exitPx;
         matchingSellOrder.realizedPnL = finalGross;
         matchingSellOrder.brokerageCharges = exitCharges.roundTripCharges;
         matchingSellOrder.netRealizedPnL = finalNet;
       }
       if (paperOrders.length > 200) paperOrders.length = 200;
+      const shortProd = pos.product || (pos.productType === 'INTRADAY' ? 'I' : 'D');
+      const shortTrackerKey = `${pos.instrumentKey || pos.id}|${shortProd}`;
+      delete livePositionStateTracker[shortTrackerKey];
+      if (pos.instrumentKey) delete livePositionStateTracker[pos.instrumentKey];
+      if (pos.id) delete livePositionStateTracker[pos.id];
       paperPositions.splice(
         0,
         paperPositions.length,

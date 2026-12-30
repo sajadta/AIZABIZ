@@ -2,8 +2,7 @@ import { translations } from '../../translations';
 import type { Language, Position } from '../../types';
 
 export type Translations = (typeof translations)[Language];
-export type TabKey =
-  'SIGNALS' | 'AI_SUPERVISOR' | 'INSTITUTIONAL' | 'SETTINGS' | 'BACKTEST' | 'TELEGRAM' | 'LOGS';
+export type TabKey = 'SIGNALS' | 'AI_SUPERVISOR' | 'SETTINGS' | 'TELEGRAM' | 'LOGS';
 
 export interface TickerStep {
   title: string;

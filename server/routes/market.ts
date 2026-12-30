@@ -18,6 +18,7 @@ import { registerPositionRoutes } from "./market/positions";
 import { registerHoldingsRoutes } from "./market/holdings";
 import { registerMarketDataRoutes } from "./market/dataRoutes";
 import { registerOptionChainRoutes } from "./market/optionChain";
+import { registerMacroIntelRoutes } from "./market/macroIntel";
 
 let inFlightConfigVerifyPromise: Promise<void> | null = null;
 
@@ -30,6 +31,7 @@ export function registerMarketRoutes(app: express.Application) {
   registerHoldingsRoutes(app);
   registerMarketDataRoutes(app);
   registerOptionChainRoutes(app);
+  registerMacroIntelRoutes(app);
 app.get("/api/market/config", async (req: Request, res: Response) => {
   await ensureProxyHealthVerified(1200);
 

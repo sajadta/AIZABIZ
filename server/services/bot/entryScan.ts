@@ -45,6 +45,18 @@ import {
 } from './entryScan/scanVisibility';
 import { botLogs } from '../../state';
 import { formatIstTimeString } from '../../lib/history/timeUtils';
+import {
+  getCachedMarketHolidayStatus,
+  getLiveMarketHolidayStatus,
+} from '../market/marketHoliday';
+import { getCachedMacroIntel, getLiveMacroIntel } from '../market/macroIntelService';
+import type { AizaQuantPulseResult } from '../quant/aizaQuantPulse';
+import { evaluateBestStrikeRadar } from '../quant/bestStrikeRadar';
+import {
+  getOrRefreshSelfLearningProfile,
+  setLatestAizaPulses,
+  setLatestBestStrikeRadar,
+} from '../quant/quantState';
 
 const lastIdleScanLogMap: Record<string, number> = {};
 
@@ -116,21 +128,52 @@ export async function runEntryScan(ctx: {
   const isInPostExitCooldown =
     effectiveLastExitMs > 0 && nowCooldownCheckMs - effectiveLastExitMs < requiredCooldownMs;
 
-  // Check Market Open Time Window (09:15 AM to 14:59 PM IST for NEW NSE/BSE Options entries).
-  // Cut off fresh entries 25 min before 15:25 IST EOD auto square-off so trades have runway.
+  // Check Market Open Time Window (09:15 AM to 14:59 PM IST for NEW NSE/BSE Options entries)
+  // AND verify today is not an official exchange trading holiday (Upstox API + fallback calendar).
   const currentHour = nowIst.getHours();
   const currentMinute = nowIst.getMinutes();
   const currentDay = nowIst.getDay(); // 0: Sun, 6: Sat
-  const isTradingDay = currentDay >= 1 && currentDay <= 5;
+  const holidayStatus = getCachedMarketHolidayStatus();
+  void getLiveMarketHolidayStatus(token).catch(() => {});
+  void getLiveMacroIntel(false).catch(() => {});
+  const macroIntel = getCachedMacroIntel();
+  const isTradingDay = currentDay >= 1 && currentDay <= 5 && !holidayStatus.isHoliday;
   const isNseTradingHours =
     (currentHour > 9 || (currentHour === 9 && currentMinute >= 15)) && currentHour < 15;
   const isTradingHours = isNseTradingHours;
 
-  const scanIntervalMs = token ? 4500 : 8000;
+  if (
+    holidayStatus.isHoliday &&
+    shouldEmitThrottledLog(lastIdleScanLogMap, `holiday-${holidayStatus.date}`, Date.now(), 30 * 60_000)
+  ) {
+    botLogs.unshift({
+      id: `${Date.now()}-holiday`,
+      time: formatIstTimeString(),
+      message: `🏖️ Exchange Trading Holiday (${holidayStatus.description || holidayStatus.date}) — Automated entries safely paused.`,
+      messageMalayalam: `🏖️ ഇന്ന് ട്രേഡിംഗ് അവധി ദിനമാണ് (${holidayStatus.description || holidayStatus.date}) — പുതിയ എൻട്രികൾ സുരക്ഷിതമായി നിർത്തിവെച്ചിരിക്കുന്നു.`,
+      type: 'INFO',
+    });
+    if (botLogs.length > 200) botLogs.length = 200;
+  }
+
+  const isMarketLiveForEntries = isTradingDay && isTradingHours;
+  const scanIntervalMs = !isMarketLiveForEntries ? 60_000 : token ? 4500 : 8000;
   const elapsedSinceLastScan = Date.now() - getLastFullEntryScanAtMs();
   const shouldRunEntryScanThisTick = elapsedSinceLastScan >= scanIntervalMs;
   if ((token || botConfig.mode === 'PAPER_TRADING') && shouldRunEntryScanThisTick) {
     setLastFullEntryScanAtMs(Date.now());
+    // When exchanges are closed (trading holiday or weekend), refresh the self-learning profile
+    // lightly and skip heavy 6-index option-chain scans so the server and UI stay fast.
+    if (!isTradingDay) {
+      const learningTrades =
+        botConfig.mode === 'PAPER_TRADING'
+          ? paperTradeHistory
+          : cachedLiveDayClosedTrades.trades.length > 0
+            ? cachedLiveDayClosedTrades.trades
+            : paperTradeHistory;
+      getOrRefreshSelfLearningProfile(learningTrades, botConfig.mode);
+      return;
+    }
     // Fetch live Upstox available margin (cached 5s to avoid 429 on 200ms loop)
     let liveAvailableMargin = getCachedUpstoxLiveMargin().margin;
     if (token && Date.now() - getCachedUpstoxLiveMargin().timestamp > 5000) {
@@ -178,9 +221,19 @@ export async function runEntryScan(ctx: {
 
     const scanIndices = resolveScanIndices(botConfig);
 
+    // Refresh self-learning profile from real closed trades (auto-upgrades as new trades close)
+    const learningTrades =
+      botConfig.mode === 'PAPER_TRADING'
+        ? paperTradeHistory
+        : cachedLiveDayClosedTrades.trades.length > 0
+          ? cachedLiveDayClosedTrades.trades
+          : paperTradeHistory;
+    const selfLearningProfile = getOrRefreshSelfLearningProfile(learningTrades, botConfig.mode);
+
     // PASS 1: Collect verified real option candidates across all scanned indices to compare institutional alpha
     const marketAlphaCandidates: SizedOptionCandidate[] = [];
     const currentTickMultiIndexComparison: any[] = [];
+    const currentTickAizaPulses: AizaQuantPulseResult[] = [];
 
     // Unlimited profitable trades per day: winning days never get capped.
     // Only pause new entries if the day is net negative AND hits max losing trades.
@@ -220,12 +273,16 @@ export async function runEntryScan(ctx: {
       isInPostExitCooldown,
       isTradingDay,
       isTradingHours,
+      macroIntel,
+      selfLearningProfile,
+      aizaPulses: currentTickAizaPulses,
       marketAlphaCandidates,
       currentTickMultiIndexComparison,
     });
 
     if (marketAlphaCandidates.length === 0 && canFallbackToFullCapital) {
       currentTickMultiIndexComparison.length = 0;
+      currentTickAizaPulses.length = 0;
       await scanIndexCandidates({
         token,
         scanIndices,
@@ -239,9 +296,55 @@ export async function runEntryScan(ctx: {
         isInPostExitCooldown,
         isTradingDay,
         isTradingHours,
+        macroIntel,
+        selfLearningProfile,
+        aizaPulses: currentTickAizaPulses,
         marketAlphaCandidates,
         currentTickMultiIndexComparison,
       });
+    }
+
+    // Persist latest AIZA-QUANT PULSE scores & evaluate Best Strike & Optimal Premium Radar
+    if (currentTickAizaPulses.length > 0) {
+      setLatestAizaPulses(currentTickAizaPulses);
+    }
+    const radarSnapshot = evaluateBestStrikeRadar({
+      availableCapital: effectiveCapital,
+      profile: selfLearningProfile,
+      candidates: marketAlphaCandidates.map((c: any) => ({
+        symbol: c.underlyingSymbol || c.idx?.symbol || c.optionSymbol || '',
+        optionSymbol: c.optionSymbol || '',
+        instrumentKey: c.optInstrumentKey,
+        signalType: c.signal?.signalType || 'BUY',
+        optionPrice: Number(c.optionPrice || 0),
+        lotSize: Number(c.lotSize || c.signal?.lotSize || 1),
+        quantity: Number(c.targetQuantity || 0),
+        requiredCash: Number(c.totalRequiredCashWithBrokerage || 0),
+        expectedNetProfit: Number(c.expectedNetProfit || 0),
+        brokerageEst: Number(c.totalTradeBrokerage || 0),
+        absDelta: Math.abs(Number(c.bestCandidate?.delta ?? c.signal?.greeks?.delta ?? 0.52)),
+        theta: Number(c.bestCandidate?.theta ?? c.signal?.greeks?.theta ?? 0),
+        iv: Number(c.bestCandidate?.iv ?? c.signal?.greeks?.iv ?? 0),
+        volume: Number(c.bestCandidate?.volume ?? 0),
+        oi: Number(c.bestCandidate?.oi ?? 0),
+        bidAskSpreadPct: Number(c.bestCandidate?.bidAskSpreadPct ?? 0.4),
+        confidenceScore: Number(c.signal?.confidenceScore || 0),
+        pulseScore: Number(c.aizaPulseScore ?? 0),
+        blockedByTrap: Boolean(c.aizaBlockedByTrap),
+      })),
+    });
+    setLatestBestStrikeRadar(radarSnapshot);
+
+    // Directly boost the #1 capital-optimal Best Strike Radar pick inside the live entry ranking
+    if (radarSnapshot.bestPick) {
+      const winner = marketAlphaCandidates.find(
+        (c: any) => c.optionSymbol === radarSnapshot.bestPick?.optionSymbol,
+      );
+      if (winner) {
+        winner.alphaOpportunityScore = Number(
+          (Number(winner.alphaOpportunityScore || 0) * 1.12).toFixed(2),
+        );
+      }
     }
 
     // Update global multi-index comparative alpha matrix & rank indices

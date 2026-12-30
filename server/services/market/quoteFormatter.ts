@@ -82,11 +82,13 @@ export function formatUpstoxQuotesToStandardList(upstoxData: any) {
       );
       if (match && match.ltp > 0) {
         if (!(pos.isOption && match.ltp > pos.buyPrice * 50)) {
+          const isShort = String(pos.type || 'BUY').toUpperCase() === 'SELL';
+          const priceDiff = isShort ? pos.buyPrice - match.ltp : match.ltp - pos.buyPrice;
           pos.currentLTP = match.ltp;
-          pos.pnl = Number(((match.ltp - pos.buyPrice) * (pos.quantity || 1)).toFixed(2));
+          pos.pnl = Number((priceDiff * (pos.quantity || 1)).toFixed(2));
           pos.pnlPercent =
             pos.buyPrice > 0
-              ? Number((((match.ltp - pos.buyPrice) / pos.buyPrice) * 100).toFixed(2))
+              ? Number(((priceDiff / pos.buyPrice) * 100).toFixed(2))
               : 0;
         }
       }

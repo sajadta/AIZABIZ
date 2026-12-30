@@ -208,12 +208,22 @@ export const MasterPinLockModal: React.FC<MasterPinLockModalProps> = ({
             ? 'Google സൈൻ-ഇൻ പരാജയപ്പെട്ടു. വീണ്ടും ശ്രമിക്കുക.'
             : 'Google sign-in failed. Please try again.'),
       );
-    } catch {
-      triggerShake(
-        language === 'ml'
-          ? 'Google സൈൻ-ഇൻ റദ്ദാക്കി അല്ലെങ്കിൽ പരാജയപ്പെട്ടു.'
-          : 'Google sign-in cancelled or failed.',
-      );
+    } catch (err: unknown) {
+      const code =
+        err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code || '') : '';
+      if (code === 'auth/popup-blocked' || code === 'auth/unauthorized-domain' || code === 'auth/operation-not-supported-in-this-environment') {
+        triggerShake(
+          language === 'ml'
+            ? 'Google പോപ്പ്-അപ്പ് ഇവിടെ ബ്ലോക്കാണ്. Security PIN ഉപയോഗിക്കുക അല്ലെങ്കിൽ പുതിയ ടാബിൽ തുറക്കുക.'
+            : 'Google popup is blocked here. Please use your Security PIN or open in a new tab.',
+        );
+      } else {
+        triggerShake(
+          language === 'ml'
+            ? 'Google സൈൻ-ഇൻ റദ്ദാക്കി അല്ലെങ്കിൽ പരാജയപ്പെട്ടു.'
+            : 'Google sign-in cancelled or failed.',
+        );
+      }
     } finally {
       setSubmitting(false);
     }

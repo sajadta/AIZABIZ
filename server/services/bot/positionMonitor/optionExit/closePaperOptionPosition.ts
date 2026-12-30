@@ -1,6 +1,7 @@
 // Paper-mode square-off bookkeeping: closes the position, mirrors it into trade
 // history, and stamps the paired buy order so the Orders tab shows real P&L.
 import {
+  livePositionStateTracker,
   paperOrders,
   paperPositions,
   paperTradeHistory,
@@ -97,6 +98,11 @@ export function closePaperOptionPosition(params: ClosePaperOptionParams): void {
       matchingBuyOrder.netRealizedPnL = finalNetPnL;
     }
   }
+  const prodCode = closedPos?.product || (closedPos?.productType === 'INTRADAY' ? 'I' : 'D');
+  const trackerKey = pos.instrumentKey ? `${pos.instrumentKey}|${prodCode}` : '';
+  if (trackerKey) delete livePositionStateTracker[trackerKey];
+  if (pos.instrumentKey) delete livePositionStateTracker[pos.instrumentKey];
+  if (pos.id) delete livePositionStateTracker[pos.id];
   paperPositions.splice(0, paperPositions.length, ...paperPositions.filter((p) => p.id !== pos.id));
   savePostgresDb().catch(() => {
     /* ignore */

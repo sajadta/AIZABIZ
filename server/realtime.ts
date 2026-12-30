@@ -45,40 +45,52 @@ app.get("/api/stream/quotes", (req, res) => {
 
   // Send an initial connected message
   res.write('data: {"type": "CONNECTED"}\n\n');
+  const cachedOnConnect = getLastQuotesCache();
+  if (cachedOnConnect.quotes && cachedOnConnect.quotes.length > 0) {
+    res.write(`data: ${JSON.stringify({ type: "QUOTES", data: cachedOnConnect.quotes })}\n\n`);
+  }
 
   let lastFallbackPushAt = 0;
+  let inFlightPush = false;
   const fetchAndPushQuotes = async () => {
-    res.write(":\n\n");
-    const token = upstoxConfig.accessToken;
-    if (!token) {
-      if (Date.now() - lastFallbackPushAt < 4000) return;
-      lastFallbackPushAt = Date.now();
+    if (inFlightPush) return;
+    inFlightPush = true;
+    try {
+      res.write(":\n\n");
+      const token = upstoxConfig.accessToken;
+      if (!token) {
+        if (Date.now() - lastFallbackPushAt < 4000) return;
+        lastFallbackPushAt = Date.now();
+        try {
+          const fallbackQuotes = await fetchRealNseQuotesFallback();
+          if (fallbackQuotes.length > 0) {
+            res.write(`data: ${JSON.stringify({ type: "QUOTES", data: fallbackQuotes })}\n\n`);
+          }
+        } catch {
+          // Quietly ignored
+        }
+        return;
+      }
       try {
-        const fallbackQuotes = await fetchRealNseQuotesFallback();
-        if (fallbackQuotes.length > 0) {
-          res.write(`data: ${JSON.stringify({ type: "QUOTES", data: fallbackQuotes })}\n\n`);
+        const result =
+          Date.now() - getLastQuotesCache().timestamp < 2000 && getLastQuotesCache().quotes.length > 0
+            ? getLastQuotesCache()
+            : await refreshCentralUpstoxQuotes(token);
+        if (result.quotes && result.quotes.length > 0) {
+          res.write(
+            `data: ${JSON.stringify({ type: "QUOTES", data: result.quotes })}\n\n`,
+          );
         }
       } catch {
         // Quietly ignored
       }
-      return;
-    }
-    try {
-      const result =
-        Date.now() - getLastQuotesCache().timestamp < 3500 && getLastQuotesCache().quotes.length > 0
-          ? getLastQuotesCache()
-          : await refreshCentralUpstoxQuotes(token);
-      if (result.quotes && result.quotes.length > 0) {
-        res.write(
-          `data: ${JSON.stringify({ type: "QUOTES", data: result.quotes })}\n\n`,
-        );
-      }
-    } catch {
-      // Quietly ignored
+    } finally {
+      inFlightPush = false;
     }
   };
 
-  const quoteInterval = setInterval(fetchAndPushQuotes, 1000);
+  void fetchAndPushQuotes();
+  const quoteInterval = setInterval(fetchAndPushQuotes, 1200);
   req.on("close", () => {
     clearInterval(quoteInterval);
   });

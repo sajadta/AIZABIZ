@@ -1,12 +1,12 @@
 // Paper & live order placement route.
 import express from "express";
 import type { Request, Response } from "express";
-import { upstoxConfig, botConfig, invalidTokens, botLogs, paperOrders, paperPositions, paperTradeHistory } from "../../state";
+import { upstoxConfig, botConfig, invalidTokens, botLogs, paperOrders, paperPositions, paperTradeHistory, globalLiveQuotes } from "../../state";
 import { getPaperInitialCapital, savePostgresDb } from "../../services/persistence";
 import { recordClosedTradeToHistory } from "../../services/tradeHistoryArchive";
 import { calculateTradeCharges } from "../../../src/utils/indicators";
-import { getInstrumentKey } from "../../lib/instruments";
-import { validatePaperOrderInput } from "../../lib/optionTradeRules";
+import { getInstrumentKey, getNextExpiry, getUnderlyingOptionInstrumentKey, resolveRealOptionContractMetadata, isNumericOptionInstrumentKey } from "../../lib/instruments";
+import { validatePaperOrderInput, isCorruptedDoubleOptionSymbol } from "../../lib/optionTradeRules/paperOrder";
 import { isUpstoxAuthFailureError } from "../../utils";
 import { placeUpstoxOrderIpv4, getDetectedContainerIp } from "../../services/upstoxTransport";
 import { requireTerminalAuth } from "../../lib/securityLock";
@@ -25,25 +25,39 @@ app.post("/api/trading/order", requireTerminalAuth, async (req: Request, res: Re
   }
 
   if (mode === "PAPER_TRADING") {
-    const resolvedKey =
+    let resolvedKey =
       instrumentKey ||
-      (/\b(CE|PE)\b/i.test(symbol || "") ? `NSE_FO|${symbol}` : getInstrumentKey(symbol));
-    const validation = validatePaperOrderInput({
-      symbol: symbol || "",
-      resolvedKey,
-      price: Number(price),
-    });
-    if (!validation.valid) {
+      getInstrumentKey(symbol);
+    if (
+      resolvedKey.startsWith("NSE_INDEX|") ||
+      resolvedKey.startsWith("BSE_INDEX|") ||
+      resolvedKey.startsWith("GLOBAL_INDEX|")
+    ) {
       return res.status(400).json({
         success: false,
-        error: validation.error,
+        error: "Spot Index cannot be traded or short-sold directly. Select a CE/PE strike from the Option Chain.",
       });
     }
-    const isOpt = validation.isOption;
-    const orderPrice = Number(price) || 0;
+    const isOptionSym = /(?:\b|\d)(CE|PE|CALL|PUT)\b/i.test(symbol || "");
+    let resolvedExpiryDate: string | undefined;
+    let resolvedUnderlyingKey: string | undefined = isOptionSym ? getUnderlyingOptionInstrumentKey(symbol || "") : undefined;
+    if (isOptionSym && upstoxConfig.accessToken) {
+      const optMeta = await resolveRealOptionContractMetadata(symbol || "", upstoxConfig.accessToken, resolvedKey).catch(() => null);
+      if (optMeta) {
+        if (!isNumericOptionInstrumentKey(resolvedKey) && optMeta.instrumentKey) {
+          resolvedKey = optMeta.instrumentKey;
+        }
+        resolvedExpiryDate = optMeta.expiryDate || resolvedExpiryDate;
+        resolvedUnderlyingKey = optMeta.underlyingInstrumentKey || resolvedUnderlyingKey;
+      }
+    }
+    if (isOptionSym && !resolvedExpiryDate) {
+      resolvedExpiryDate = getNextExpiry(symbol || "");
+    }
+    const prelimOpt = /(?:\b|\d)(CE|PE|CALL|PUT)\b/i.test(symbol || "");
     const normProduct = productType || "INTRADAY";
+    const orderPrice = Number(price) || 0;
     const totalOrderCost = orderQty * orderPrice;
-
     const existingPosIdx = paperPositions.findIndex(
       (p: any) =>
         (p.instrumentKey === resolvedKey || p.symbol === symbol) &&
@@ -55,6 +69,33 @@ app.post("/api/trading/order", requireTerminalAuth, async (req: Request, res: Re
         ((txType === "SELL" && (existingPos.type || "BUY") === "BUY") ||
           (txType === "BUY" && existingPos.type === "SELL")),
     );
+    const prelimCharges = calculateTradeCharges(orderPrice, orderQty, prelimOpt, orderPrice * 0.55, resolvedKey);
+    const liveQuoteLtp = Number(globalLiveQuotes[resolvedKey]?.last_price || 0);
+
+    const validation = validatePaperOrderInput({
+      symbol: symbol || "",
+      resolvedKey,
+      price: orderPrice,
+      txType,
+      quantity: orderQty,
+      isClosing: isClosingExisting,
+      roundTripCharges: prelimCharges.roundTripCharges,
+      liveQuoteLtp,
+    });
+    if (!validation.valid) {
+      return res.status(400).json({
+        success: false,
+        error: validation.error,
+      });
+    }
+    const isOpt = validation.isOption;
+
+    if (!isOpt && txType === "SELL" && normProduct === "DELIVERY" && !isClosingExisting) {
+      return res.status(400).json({
+        success: false,
+        error: "Equity short selling is only allowed in INTRADAY (MIS), not DELIVERY (CNC).",
+      });
+    }
 
     // Check available paper balance whenever opening or scaling a position (both BUY and opening SELL short)
     if (!isClosingExisting) {
@@ -170,6 +211,8 @@ app.post("/api/trading/order", requireTerminalAuth, async (req: Request, res: Re
         openedAtMs: Date.now(),
         symbol,
         instrumentKey: resolvedKey,
+        ...(resolvedUnderlyingKey ? { underlyingInstrumentKey: resolvedUnderlyingKey } : {}),
+        ...(resolvedExpiryDate ? { expiryDate: resolvedExpiryDate } : {}),
         productType: normProduct,
         quantity: orderQty,
         buyPrice: orderPrice,
@@ -204,9 +247,25 @@ app.post("/api/trading/order", requireTerminalAuth, async (req: Request, res: Re
       const { instrumentKey, productType, orderType, triggerPrice, is_amo } = req.body;
       let instrKey = instrumentKey || getInstrumentKey(symbol);
       if (!instrKey.includes("|")) {
-        if (/\b(CE|PE)\b/.test(symbol)) instrKey = "NSE_FO|" + symbol;
+        if (/(?:\b|\d)(CE|PE)\b/.test(symbol)) instrKey = "NSE_FO|" + symbol;
         else if (symbol.includes("CRUDEOIL")) instrKey = "MCX_FO|" + symbol;
         else instrKey = "NSE_EQ|" + symbol;
+      }
+      if (isCorruptedDoubleOptionSymbol(symbol || "")) {
+        return res.status(400).json({
+          success: false,
+          error: `Invalid multi-strike option symbol "${symbol}". Select a single CE or PE strike.`,
+        });
+      }
+      if (
+        instrKey.startsWith("NSE_INDEX|") ||
+        instrKey.startsWith("BSE_INDEX|") ||
+        instrKey.startsWith("GLOBAL_INDEX|")
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "Spot Index cannot be traded or short-sold directly. Select a CE/PE strike from the Option Chain.",
+        });
       }
 
       // If it looks like NSE_EQ|SYMBOL (not an ISIN INE...), check Upstox holdings for exact ISIN instrument_token

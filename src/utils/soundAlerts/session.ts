@@ -14,15 +14,17 @@ export interface MarketSessionStatus {
     | 'LATE_SESSION_HOLD_ONLY_1445_1515'
     | 'EOD_SQUAREOFF_1515_1530'
     | 'POST_MARKET_CLOSED'
-    | 'WEEKEND_CLOSED';
+    | 'WEEKEND_CLOSED'
+    | 'HOLIDAY_CLOSED';
   phaseLabelMl: string;
   phaseLabelEn: string;
   countdownLabelMl: string;
   countdownLabelEn: string;
   sessionProgressPct: number; // 0 to 100 across 09:15 AM - 03:30 PM (375 mins)
+  holidayDescription?: string;
 }
 
-export function getLiveIstMarketSessionStatus(): MarketSessionStatus {
+export function getLiveIstMarketSessionStatus(holidayDescription?: string): MarketSessionStatus {
   const now = new Date();
   const istString = now.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' });
   const istDate = new Date(istString);
@@ -47,6 +49,23 @@ export function getLiveIstMarketSessionStatus(): MarketSessionStatus {
     second: '2-digit',
     hour12: true,
   });
+
+  const cleanHoliday = (holidayDescription || '').trim();
+  if (cleanHoliday) {
+    return {
+      istTimeStr,
+      isTradingDay: false,
+      isMarketOpen: false,
+      isAlgoEntryWindowOpen: false,
+      phaseCode: 'HOLIDAY_CLOSED',
+      phaseLabelMl: `🔴 അവധി ദിനം — ${cleanHoliday} (മാർക്കറ്റ് അടച്ചിരിക്കുന്നു)`,
+      phaseLabelEn: `🔴 Trading Holiday — ${cleanHoliday} (Market Closed)`,
+      countdownLabelMl: 'അടുത്ത പ്രവൃത്തി ദിവസം രാവിലെ 09:15 AM-ന് മാർക്കറ്റ് തുറക്കും',
+      countdownLabelEn: 'Opens next trading day at 09:15 AM IST',
+      sessionProgressPct: 100,
+      holidayDescription: cleanHoliday,
+    };
+  }
 
   const isTradingDay = day >= 1 && day <= 5;
 

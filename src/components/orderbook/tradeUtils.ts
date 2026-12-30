@@ -109,28 +109,42 @@ export const translateExitReason = (
 ) => {
   const isMl = lang === 'ml';
 
-  // 1. IF NET & GROSS ARE BOTH NEGATIVE:
+  const reasonLower = (reason || '').toLowerCase();
+  const isStopLossReason =
+    reasonLower.includes('smart stop') ||
+    reasonLower.includes('strict stop') ||
+    reasonLower.includes('stop-loss') ||
+    reasonLower.includes('sl hit') ||
+    reasonLower.includes('stoploss') ||
+    reasonLower.includes('auto-sl') ||
+    reasonLower.includes('stop hit');
+
+  // 1. IF NET & GROSS ARE BOTH NEGATIVE (OR GROSS == 0 ON A STOP-LOSS):
   // It is mathematically impossible for this to be a Target Profit or Profit Booking!
   // It MUST be labeled as Stop-Loss, Reversal Guard, or Breakeven Protection.
   if (netPnL !== undefined && netPnL < 0 && (grossPnL === undefined || grossPnL <= 0)) {
-    const r = (reason || '').toLowerCase();
-    if (r.includes('reversal') || r.includes('invalidation') || r.includes('reversed')) {
+    if (reasonLower.includes('reversal') || reasonLower.includes('invalidation') || reasonLower.includes('reversed')) {
       return isMl
         ? '🛡️ ട്രെൻഡ് റിവേഴ്സൽ പരിരക്ഷ (നഷ്ടം ഒഴിവാക്കി)'
         : '🛡️ Trend Reversal Guard (Cut Loss)';
     }
     if (
-      r.includes('stagnation') ||
-      r.includes('ejector') ||
-      r.includes('paused') ||
-      r.includes('zero-loss')
+      reasonLower.includes('stagnation') ||
+      reasonLower.includes('ejector') ||
+      reasonLower.includes('paused') ||
+      reasonLower.includes('zero-loss')
     ) {
       return isMl
         ? '⚖️ സ്റ്റാഗ്നേഷൻ കട്ട് (നഷ്ടം പരിമിതപ്പെടുത്തി)'
         : '⚖️ Stagnation Cut (Loss Minimized)';
     }
-    if (r.includes('trailing') || r.includes('ratchet') || r.includes('auto-moving')) {
+    if (reasonLower.includes('trailing') || reasonLower.includes('ratchet') || reasonLower.includes('auto-moving')) {
       return isMl ? '🛡️ ട്രെയിലിംഗ് സ്റ്റോപ്പ്-ലോസ് എക്സിറ്റ്' : '🛡️ Trailing Stop-Loss Exit';
+    }
+    if (grossPnL === 0 && isStopLossReason) {
+      return isMl
+        ? '🛡️ സ്റ്റോപ്പ്-ലോസ് (0% + ബ്രോക്കറേജ് നഷ്ടം)'
+        : '🛡️ Stop-Loss at Cost (Brokerage Loss)';
     }
     return isMl
       ? '🛡️ സ്റ്റോപ്പ്-ലോസ് പരിരക്ഷ (നഷ്ടം പരിമിതപ്പെടുത്തി)'
@@ -138,8 +152,13 @@ export const translateExitReason = (
   }
 
   // 2. IF GROSS PnL IS ZERO OR SLIGHTLY POSITIVE, BUT NET PnL IS NEGATIVE (Because of Brokerage/Taxes):
-  // Realized Gross is ~₹0, but Brokerage of ₹10-₹40 made Net Realized negative:
+  // Distinguish Stop-Loss exits at cost from genuine Breakeven/Zero-Loss exits.
   if (netPnL !== undefined && netPnL < 0 && grossPnL !== undefined && grossPnL >= 0) {
+    if (isStopLossReason) {
+      return isMl
+        ? '🛡️ സ്റ്റോപ്പ്-ലോസ് (0% + ബ്രോക്കറേജ് നഷ്ടം)'
+        : '🛡️ Stop-Loss at Cost (Brokerage Loss)';
+    }
     return isMl
       ? '⚖️ ബ്രേക്ക്-ഈവൻ എക്സിറ്റ് (ബ്രോക്കറേജ്/ടാക്സ് മാത്രം)'
       : '⚖️ Breakeven Exit (Taxes & Brokerage Only)';

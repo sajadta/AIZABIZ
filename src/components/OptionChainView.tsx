@@ -9,7 +9,7 @@ interface OptionChainViewProps {
   quotes?: StockQuote[];
   data: (OptionChainData & { error?: string }) | null;
   loading: boolean;
-  onRefresh: (expiry?: string) => void;
+  onRefresh: (expiry?: string, symbolOverride?: string, silent?: boolean) => void;
   language: Language;
   onSelectOptionTrade: (
     type: 'BUY' | 'SELL',
@@ -37,6 +37,19 @@ export const OptionChainView: React.FC<OptionChainViewProps> = ({
   const [selectedExpiry, setSelectedExpiry] = useState<string>('');
   const [strikeRange, setStrikeRange] = useState<'ALL' | '10' | '5'>('10');
   const [scrollPosition, setScrollPosition] = useState<'LEFT' | 'CENTER' | 'RIGHT'>('CENTER');
+
+  useEffect(() => {
+    setSelectedExpiry('');
+  }, [selectedSymbol]);
+
+  useEffect(() => {
+    const activeExp =
+      selectedExpiry && data?.expiryDates?.includes(selectedExpiry) ? selectedExpiry : undefined;
+    const timer = setInterval(() => {
+      onRefresh(activeExp, selectedSymbol, true);
+    }, 3500);
+    return () => clearInterval(timer);
+  }, [onRefresh, selectedExpiry, selectedSymbol, data?.expiryDates]);
 
   const atmRef = useRef<HTMLTableRowElement | null>(null);
   const tableContainerRef = useRef<HTMLDivElement | null>(null);

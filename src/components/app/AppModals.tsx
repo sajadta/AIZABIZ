@@ -17,7 +17,9 @@ interface AppModalsProps {
   botConfig: BotConfig;
   setBotConfig?: React.Dispatch<React.SetStateAction<BotConfig>>;
   mode: ExecutionMode;
-  handlePlaceOrder: (orderData: PlaceOrderInput) => Promise<void>;
+  handlePlaceOrder: (
+    orderData: PlaceOrderInput,
+  ) => Promise<{ success: boolean; error?: string } | void>;
   language: Language;
   isApiModalOpen: boolean;
   setIsApiModalOpen: (v: boolean) => void;

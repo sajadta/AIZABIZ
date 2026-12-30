@@ -33,6 +33,7 @@ interface AppTabContentProps {
   setActiveTab: (tab: TabKey) => void;
   quotes: StockQuote[];
   selectedSymbol: string;
+  selectedInstrumentKey?: string;
   setSelectedSymbol: (v: string) => void;
   setSelectedInstrumentKey: (v: string) => void;
   language: Language;
@@ -75,7 +76,7 @@ interface AppTabContentProps {
   setIsApiModalOpen: (v: boolean) => void;
   handleSyncHistoryBrokerage: () => Promise<void>;
   optionChainLoading: boolean;
-  fetchOptionChain: (expiryOverride?: string, symbolOverride?: string) => Promise<void>;
+  fetchOptionChain: (expiryOverride?: string, symbolOverride?: string, silent?: boolean) => Promise<void>;
   modeOrders: Order[];
   modeTradeHistory: Position[];
   geminiAnalysis: GeminiMarketAnalysis | null;
@@ -86,6 +87,7 @@ export const AppTabContent: React.FC<AppTabContentProps> = ({
   setActiveTab,
   quotes,
   selectedSymbol,
+  selectedInstrumentKey,
   setSelectedSymbol,
   setSelectedInstrumentKey,
   language,
@@ -150,6 +152,7 @@ export const AppTabContent: React.FC<AppTabContentProps> = ({
         <ChartTab
           setActiveTab={setActiveTab}
           selectedSymbol={selectedSymbol}
+          selectedInstrumentKey={selectedInstrumentKey}
           language={language}
           setOrderModalData={setOrderModalData}
           setIsOrderModalOpen={setIsOrderModalOpen}
@@ -176,15 +179,12 @@ export const AppTabContent: React.FC<AppTabContentProps> = ({
           language={language}
           setOrderModalData={setOrderModalData}
           setIsOrderModalOpen={setIsOrderModalOpen}
-          activeSignal={activeSignal}
-          optionChainData={optionChainData}
           botConfig={botConfig}
           setBotConfig={setBotConfig}
           setMode={setMode}
           botLogs={botLogs}
           signals={signals}
           handleExecuteSignal={handleExecuteSignal}
-          modeTradeHistory={modeTradeHistory}
         />
       )}
 

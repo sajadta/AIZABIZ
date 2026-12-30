@@ -26,12 +26,18 @@ export interface OptionTrendResult {
   has5mStructure: boolean;
   is5mTrendIntact: boolean;
   is5mBreakingDown: boolean;
+  dropFromEntryPct: number;
+  dropFromRecentHighPct: number;
+  isSevereDrop: boolean;
 }
 
 const DEFAULT_ATR_PCT = 0.025;
 const MIN_ATR = 0.35;
 const IST_OFFSET_MS = 19_800_000;
 const FIVE_MIN_MS = 5 * 60_000;
+const WARMUP_1M_BREAKDOWN_MIN_DROP_PCT = 3.5;
+const SEVERE_ENTRY_DROP_PCT = 8.0;
+const SEVERE_HIGH_DROP_PCT = 9.0;
 
 /**
  * Aggregates newest-first Upstox 1-minute option candles into clock-aligned IST 5-minute bars
@@ -96,6 +102,8 @@ export const evaluateOptionTrend = ({
   buyPrice,
   forecastedMaxPrice,
 }: OptionTrendInput): OptionTrendResult => {
+  const dropFromEntryPct =
+    buyPrice > 0 && ltp < buyPrice ? Number((((buyPrice - ltp) / buyPrice) * 100).toFixed(2)) : 0;
   const result: OptionTrendResult = {
     avgOptionAtr: Math.max(MIN_ATR, buyPrice * DEFAULT_ATR_PCT),
     isTrendIntact: true,
@@ -105,6 +113,9 @@ export const evaluateOptionTrend = ({
     has5mStructure: false,
     is5mTrendIntact: true,
     is5mBreakingDown: false,
+    dropFromEntryPct,
+    dropFromRecentHighPct: 0,
+    isSevereDrop: dropFromEntryPct >= SEVERE_ENTRY_DROP_PCT,
   };
   if (candles.length === 0) return result;
 
@@ -126,10 +137,36 @@ export const evaluateOptionTrend = ({
     );
   }
 
-  const isShootingStarPattern =
+  // Aggregate clock-aligned 5m bars first so climax wicks and breakdown checks ignore single 1m noise
+  // whenever >= 3 5-minute bars (~15m of option history) are available.
+  const bars5m = aggregateOption5mBars(candles);
+  const has5mBars = bars5m.length >= 3;
+  const b0 = has5mBars ? bars5m[0] : null;
+  const b0High = b0 ? Math.max(b0.high, ltp) : c0High;
+  const b0Low = b0 ? Math.min(b0.low, ltp) : c0Low;
+  const b0Open = b0 ? b0.open : c0Open;
+  const b0UpperWick = b0High - Math.max(b0Open, ltp);
+  const b0Range = Math.max(0.05, b0High - b0Low);
+
+  const refHigh = has5mBars ? b0High : c0High;
+  const dropFromRecentHighPct =
+    refHigh > 0 && ltp < refHigh ? Number((((refHigh - ltp) / refHigh) * 100).toFixed(2)) : 0;
+  result.dropFromRecentHighPct = dropFromRecentHighPct;
+  result.isSevereDrop =
+    dropFromEntryPct >= SEVERE_ENTRY_DROP_PCT || dropFromRecentHighPct >= SEVERE_HIGH_DROP_PCT;
+
+  const isShootingStar5m =
+    has5mBars &&
+    b0Range >= Math.max(0.25, buyPrice * 0.015) &&
+    b0UpperWick / b0Range >= 0.38 &&
+    dropFromRecentHighPct >= 2.0 &&
+    (ltp < b0Open || ltp <= b0High - b0UpperWick * 0.45);
+  const isShootingStar1mWarmup =
+    !has5mBars &&
     c0Range >= 0.2 &&
     c0UpperWick / c0Range >= 0.35 &&
     (ltp < c0Open || ltp <= c0High - c0UpperWick * 0.4);
+  const isShootingStarPattern = has5mBars ? isShootingStar5m : isShootingStar1mWarmup;
 
   if (
     (ltp >= buyPrice * 1.035 || (forecastedMaxPrice > 0 && ltp >= forecastedMaxPrice * 0.93)) &&
@@ -140,7 +177,7 @@ export const evaluateOptionTrend = ({
 
   if (candles.length < 3) return result;
 
-  // 1-minute structure (used during first 15m warmup and for severe flash-crash protection)
+  // 1-minute structure (used during first 15m warmup and strictly for severe flash-crash protection)
   let is1mTrendIntact = true;
   let is1mBreakingDown = false;
   const c1 = candles[1]; // previous closed 1m candle
@@ -161,8 +198,10 @@ export const evaluateOptionTrend = ({
     is1mTrendIntact = false;
   }
 
+  // Require a meaningful drop severity (-3.5%+) even during 1m warmup so tiny 1.2% wiggles never flag breakdown.
+  const warmupThresholdFactor = 1 - WARMUP_1M_BREAKDOWN_MIN_DROP_PCT / 100;
   if (
-    ltp < buyPrice * 0.988 &&
+    ltp < buyPrice * warmupThresholdFactor &&
     c1Close < c1Open &&
     ltp < c0Open &&
     prev1mCandleLow > 0 &&
@@ -173,12 +212,14 @@ export const evaluateOptionTrend = ({
   }
 
   // Hybrid 5-minute structure: once >= 3 clock-aligned 5m bars exist (>= ~15m of option history),
-  // hold rallies using 5m higher-lows so single 1m red candles never falsely trigger reversal exits.
-  const bars5m = aggregateOption5mBars(candles);
-  if (bars5m.length >= 3) {
-    const b0 = bars5m[0];
+  // hold rallies using 5m higher-lows and require volatility-scaled drop severity before flagging breakdown.
+  if (has5mBars && b0) {
     const b1 = bars5m[1];
     const b2 = bars5m[2];
+    const atrPct = buyPrice > 0 ? (result.avgOptionAtr / buyPrice) * 100 : DEFAULT_ATR_PCT * 100;
+    const min5mBreakdownDropPct = Math.max(3.5, Math.min(6.5, Number((atrPct * 1.4).toFixed(2))));
+    const breakdownFloor = buyPrice * (1 - min5mBreakdownDropPct / 100);
+
     let is5mIntact = true;
     if (b1.low > 0 && ltp < b1.low && ltp < b0.open) {
       is5mIntact = false;
@@ -187,7 +228,7 @@ export const evaluateOptionTrend = ({
       is5mIntact = false;
     }
     const is5mDown =
-      ltp < buyPrice * 0.975 &&
+      ltp <= breakdownFloor &&
       b1.close < b1.open &&
       ltp < b0.open &&
       b1.low > 0 &&
@@ -199,8 +240,8 @@ export const evaluateOptionTrend = ({
     result.is5mTrendIntact = is5mIntact;
     result.is5mBreakingDown = is5mDown;
     result.isTrendIntact = is5mIntact;
-    // Still react immediately if a real crash plunges >=8% below entry on 1m breakdown.
-    result.isBreakingDown = is5mDown || (is1mBreakingDown && ltp < buyPrice * 0.92);
+    // Still react immediately if a real crash plunges >=8% below entry (or >=9% off 5m high).
+    result.isBreakingDown = is5mDown || (is1mBreakingDown && result.isSevereDrop);
     return result;
   }
 

@@ -69,8 +69,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             </span>
             <span>
               {language === 'ml'
-                ? 'Nifty, BankNifty, Sensex, FinNifty എന്നിവയിൽ ഏറ്റവും ലാഭമുള്ളത് സ്വയം തിരഞ്ഞെടുക്കും'
-                : 'Scans all indices simultaneously for maximum alpha'}
+                ? 'Nifty, BankNifty, Sensex, FinNifty, MidcpNifty, Bankex എന്നിവയിൽ ഏറ്റവും ലാഭമുള്ളത് സ്വയം തിരഞ്ഞെടുക്കും'
+                : 'Scans all 6 indices (Nifty, BankNifty, Sensex, FinNifty, MidcpNifty, Bankex) for maximum alpha'}
             </span>
           </div>
           <div className="p-2.5 rounded-lg bg-slate-950/60 border border-slate-800">

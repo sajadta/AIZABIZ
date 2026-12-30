@@ -4,9 +4,7 @@ import {
   BotLog,
   TradingSignal,
   Language,
-  OptionChainData,
   StockQuote,
-  Position,
 } from '../types';
 import { translations } from '../translations';
 import {
@@ -22,9 +20,7 @@ import { AlgoBotHeader } from './algobot/AlgoBotHeader';
 import { AlgoBotTabs } from './algobot/AlgoBotTabs';
 import { SignalsTab } from './algobot/SignalsTab';
 import { AiSupervisorTab } from './algobot/AiSupervisorTab';
-import { InstitutionalTab } from './algobot/InstitutionalTab';
 import { SettingsTab } from './algobot/SettingsTab';
-import { BacktestTab } from './algobot/BacktestTab';
 import { TelegramTab } from './algobot/TelegramTab';
 import { LogsTab } from './algobot/LogsTab';
 
@@ -35,10 +31,7 @@ interface AlgoBotPanelProps {
   signals: TradingSignal[];
   language: Language;
   onExecuteSignal: (signal: TradingSignal) => void;
-  optionChainData?: OptionChainData | null;
   quotes?: StockQuote[];
-  tradeHistory?: Position[];
-  activeSignal?: TradingSignal | null;
   onSelectOptionTrade?: (
     type: 'BUY' | 'SELL',
     optionSymbol: string,
@@ -57,10 +50,7 @@ export const AlgoBotPanel: React.FC<AlgoBotPanelProps> = ({
   signals,
   language,
   onExecuteSignal,
-  optionChainData = null,
   quotes = [],
-  tradeHistory = [],
-  activeSignal = null,
   onSelectOptionTrade,
   onSelectSymbol,
   selectedSymbol = '',
@@ -87,7 +77,7 @@ export const AlgoBotPanel: React.FC<AlgoBotPanelProps> = ({
   }, [botConfig.enabled]);
 
   const [activeTab, setActiveTab] = useState<
-    'SIGNALS' | 'AI_SUPERVISOR' | 'INSTITUTIONAL' | 'SETTINGS' | 'BACKTEST' | 'TELEGRAM' | 'LOGS'
+    'SIGNALS' | 'AI_SUPERVISOR' | 'SETTINGS' | 'TELEGRAM' | 'LOGS'
   >('SIGNALS');
   const {
     supervisorAudit,
@@ -154,16 +144,6 @@ export const AlgoBotPanel: React.FC<AlgoBotPanelProps> = ({
           />
         )}
 
-        {activeTab === 'INSTITUTIONAL' && (
-          <InstitutionalTab
-            signals={signals}
-            language={language}
-            quotes={quotes}
-            optionChainData={optionChainData}
-            activeSignal={activeSignal}
-          />
-        )}
-
         {activeTab === 'SETTINGS' && (
           <SettingsTab
             botConfig={botConfig}
@@ -174,10 +154,6 @@ export const AlgoBotPanel: React.FC<AlgoBotPanelProps> = ({
             hudTickerStepsMl={hudTickerStepsMl}
             hudTickerStepsEn={hudTickerStepsEn}
           />
-        )}
-
-        {activeTab === 'BACKTEST' && (
-          <BacktestTab language={language} tradeHistory={tradeHistory} />
         )}
 
         {activeTab === 'TELEGRAM' && (

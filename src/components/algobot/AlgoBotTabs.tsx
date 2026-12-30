@@ -1,5 +1,5 @@
 import React from 'react';
-import { Sliders, Zap, Terminal, Sparkles, BellRing, BarChart3, Brain } from 'lucide-react';
+import { Sliders, Zap, Terminal, Sparkles, BellRing } from 'lucide-react';
 import type { BotConfig, TradingSignal, Language } from '../../types';
 import type { SupervisorAudit, TabKey, Translations } from './types';
 interface AlgoBotTabsProps {
@@ -53,17 +53,6 @@ export const AlgoBotTabs: React.FC<AlgoBotTabsProps> = ({
         )}
       </button>
       <button
-        onClick={() => setActiveTab('INSTITUTIONAL')}
-        className={`pb-2 px-3 border-b-2 transition flex items-center gap-1.5 whitespace-nowrap ${
-          activeTab === 'INSTITUTIONAL'
-            ? 'border-emerald-400 text-emerald-400'
-            : 'border-transparent text-slate-400 hover:text-slate-200'
-        }`}
-      >
-        <Brain className="w-3.5 h-3.5 text-cyan-400" />
-        <span>{language === 'ml' ? 'ഇൻസ്റ്റിറ്റ്യൂഷണൽ & OI' : 'Institutional & OI'}</span>
-      </button>
-      <button
         onClick={() => setActiveTab('SETTINGS')}
         className={`pb-2 px-3 border-b-2 transition flex items-center gap-1.5 whitespace-nowrap ${
           activeTab === 'SETTINGS'
@@ -72,18 +61,7 @@ export const AlgoBotTabs: React.FC<AlgoBotTabsProps> = ({
         }`}
       >
         <Sliders className="w-3.5 h-3.5" />
-        <span>{language === 'ml' ? 'തന്ത്രങ്ങളും റിസ്കും' : 'Strategy & Risk'}</span>
-      </button>
-      <button
-        onClick={() => setActiveTab('BACKTEST')}
-        className={`pb-2 px-3 border-b-2 transition flex items-center gap-1.5 whitespace-nowrap ${
-          activeTab === 'BACKTEST'
-            ? 'border-emerald-400 text-emerald-400'
-            : 'border-transparent text-slate-400 hover:text-slate-200'
-        }`}
-      >
-        <BarChart3 className="w-3.5 h-3.5 text-amber-400" />
-        <span>{language === 'ml' ? 'പെർഫോമൻസ് ഓഡിറ്റ്' : 'Performance Audit'}</span>
+        <span>{language === 'ml' ? 'റിസ്ക് & സെറ്റിംഗ്സ്' : 'Risk & Settings'}</span>
       </button>
       <button
         onClick={() => setActiveTab('TELEGRAM')}

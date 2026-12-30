@@ -18,6 +18,8 @@ export function resolveOptionChainSymbol(query: Record<string, any>): string {
   return sym || inst || 'NIFTY 50';
 }
 
+const optionChainResponseCache: Record<string, { timestamp: number; payload: any }> = {};
+
 export function registerOptionChainRoutes(app: express.Application) {
   // 6. Option Chain Data (Real Upstox API with Fallback)
 
@@ -71,6 +73,13 @@ export function registerOptionChainRoutes(app: express.Application) {
       return res.json(buildSimulatedOptionChain(symbol, req.query.expiry as string));
     }
 
+    const requestedExpiry = String(req.query.expiry || '').trim();
+    const cacheKey = `${instrumentKey}|${requestedExpiry || 'NEAREST'}`;
+    const cachedChain = optionChainResponseCache[cacheKey];
+    if (cachedChain && Date.now() - cachedChain.timestamp < 1500) {
+      return res.json(cachedChain.payload);
+    }
+
     try {
       // Fetch contract to get expiry dates and live lot_size
       const contractRes = await fetch(
@@ -84,8 +93,14 @@ export function registerOptionChainRoutes(app: express.Application) {
         },
       );
 
-      if (!contractRes.ok) {
+      if (contractRes.status === 401) {
         return res.status(401).json({ error: 'Unauthorized. Check API Token.', strikes: [] });
+      }
+      if (!contractRes.ok) {
+        if (cachedChain && Date.now() - cachedChain.timestamp < 60000) {
+          return res.json(cachedChain.payload);
+        }
+        throw new Error(`Contract fetch HTTP ${contractRes.status}`);
       }
 
       const contractData = await contractRes.json();
@@ -103,7 +118,6 @@ export function registerOptionChainRoutes(app: express.Application) {
         ),
       ).sort();
 
-      const requestedExpiry = String(req.query.expiry || '').trim();
       const expiryDate =
         requestedExpiry && validExpiries.includes(requestedExpiry)
           ? requestedExpiry
@@ -205,6 +219,26 @@ export function registerOptionChainRoutes(app: express.Application) {
               ? strikes[Math.floor(strikes.length / 2)].strikePrice
               : 0;
 
+        const nowMs = Date.now();
+        for (const st of strikes) {
+          if (st.callInstrumentKey && st.callLTP > 0) {
+            globalLiveQuotes[st.callInstrumentKey] = {
+              ...(globalLiveQuotes[st.callInstrumentKey] || {}),
+              last_price: st.callLTP,
+              instrument_token: st.callInstrumentKey,
+              _receivedAtMs: nowMs,
+            };
+          }
+          if (st.putInstrumentKey && st.putLTP > 0) {
+            globalLiveQuotes[st.putInstrumentKey] = {
+              ...(globalLiveQuotes[st.putInstrumentKey] || {}),
+              last_price: st.putLTP,
+              instrument_token: st.putInstrumentKey,
+              _receivedAtMs: nowMs,
+            };
+          }
+        }
+
         const result = {
           underlyingSymbol: symbol,
           underlyingLTP: underlyingSpot,
@@ -219,10 +253,16 @@ export function registerOptionChainRoutes(app: express.Application) {
           totalPutOI,
         };
 
+        optionChainResponseCache[cacheKey] = { timestamp: nowMs, payload: result };
+        optionChainResponseCache[`${instrumentKey}|NEAREST`] =
+          optionChainResponseCache[`${instrumentKey}|NEAREST`] || { timestamp: nowMs, payload: result };
         return res.json(result);
       }
       throw new Error('Invalid chain data');
     } catch (error) {
+      if (cachedChain && Date.now() - cachedChain.timestamp < 60000) {
+        return res.json(cachedChain.payload);
+      }
       console.warn('Upstox live option chain fallback to simulated dataset:', error);
       return res.json(buildSimulatedOptionChain(symbol, req.query.expiry as string));
     }

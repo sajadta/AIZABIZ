@@ -1,5 +1,4 @@
 import React from 'react';
-import { AdvancedAnalytics } from '../../AdvancedAnalytics';
 import { CumulativePnLChart } from '../../CumulativePnLChart';
 import { OrderBookPositions } from '../../OrderBookPositions';
 import { PerformanceOverviewCard } from '../../PerformanceOverviewCard';
@@ -81,9 +80,5 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
 
     {/* Visual Performance Overview: Daily Cumulative PnL Line Chart */}
     <CumulativePnLChart tradeHistory={modeTradeHistory} language={language} />
-
-    <div className="mt-4">
-      <AdvancedAnalytics history={modeTradeHistory} />
-    </div>
   </div>
 );

@@ -38,9 +38,10 @@ Provide both English and Malayalam (മലയാളം)  explanations for the us
 
     const dynamicAi = new GoogleGenAI({
       apiKey: apiKey || "",
+      httpOptions: { headers: { "User-Agent": "aistudio-build" } },
     });
     const response = await dynamicAi.models.generateContent({
-      model: "gemini-2.5-flash",
+      model: "gemini-3.5-flash-lite",
       contents: prompt,
       config: {
         responseMimeType: "application/json",
@@ -207,9 +208,10 @@ app.post("/api/gemini/chat", requireTerminalAuth, async (req: Request, res: Resp
 
     const dynamicAi = new GoogleGenAI({
       apiKey: apiKey || "",
+      httpOptions: { headers: { "User-Agent": "aistudio-build" } },
     });
     const response = await dynamicAi.models.generateContent({
-      model: "gemini-2.5-flash",
+      model: "gemini-3.5-flash-lite",
       contents: prompt,
     });
 

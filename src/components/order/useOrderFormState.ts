@@ -5,6 +5,12 @@ import {
   calculateAffordableLotsWithBrokerage,
 } from '../../utils/indicators';
 import type { OrderModalProps } from './orderTypes';
+import {
+  getDefaultProductTypeForOrder,
+  getOrientedOrderBrackets,
+  isSpotIndexInstrument,
+  validateManualOrderDraft,
+} from './orderRules';
 import { apiFetch } from '../../utils/terminalAuth';
 
 type OrderFormParams = Pick<
@@ -23,6 +29,8 @@ type OrderFormParams = Pick<
   | 'defaultTarget'
   | 'availableMargin'
   | 'accessToken'
+  | 'mode'
+  | 'language'
   | 'onPlaceOrder'
 >;
 
@@ -41,10 +49,13 @@ export const useOrderFormState = ({
   defaultTarget,
   availableMargin = 0,
   accessToken = '',
+  mode,
+  language,
   onPlaceOrder,
 }: OrderFormParams) => {
   // Detect whether this instrument is an Option / F&O contract (uses Lots) or an Equity Stock (uses Shares Qty)
   const symUpper = (symbol || '').toUpperCase();
+  const isSpotIndex = isSpotIndexInstrument(symbol, instrumentKey);
   const isOptionOrFo =
     /\b(CE|PE|CALL|PUT|FUT)\b/.test(symUpper) ||
     symUpper.includes('NIFTY') ||
@@ -56,17 +67,25 @@ export const useOrderFormState = ({
     (instrumentKey || '').includes('FO') ||
     (instrumentKey || '').includes('INDEX');
 
-  const [transactionType, setTransactionType] = useState<OrderTransactionType>(
-    initialType || 'BUY',
-  );
+  const initialTx: OrderTransactionType = initialType || 'BUY';
+  const [transactionType, setTransactionTypeState] = useState<OrderTransactionType>(initialTx);
   const [orderType, setOrderType] = useState<OrderType>('MARKET');
-  const [productType, setProductType] = useState<ProductType>(defaultProductType || 'INTRADAY');
+  const [productType, setProductType] = useState<ProductType>(() =>
+    getDefaultProductTypeForOrder({
+      isOptionOrFo,
+      transactionType: initialTx,
+      heldQuantity,
+      defaultProductType,
+    }),
+  );
   const [lotSize, setLotSize] = useState<number>(
     defaultLotSize && defaultLotSize > 1 ? defaultLotSize : 1,
   );
   const [lotSource, setLotSource] = useState<string>('');
   const [quantity, setQuantity] = useState<number>(defaultQuantity || defaultLotSize || 1);
   const [isLoadingLot, setIsLoadingLot] = useState<boolean>(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -114,14 +133,17 @@ export const useOrderFormState = ({
     fetchInstrumentDetails();
   }, [symbol, instrumentKey, isOpen, isOptionOrFo, defaultQuantity, defaultLotSize, accessToken]);
 
-  const [price, setPrice] = useState<number>(defaultPrice || 100);
+  const [price, setPrice] = useState<number>(defaultPrice || 0);
   const [triggerPrice, setTriggerPrice] = useState<number>(
     Number(((defaultPrice || 0) * 0.99).toFixed(2)),
   );
-  const [stopLoss, setStopLoss] = useState<number>(
-    Number(((defaultPrice || 0) * 0.985).toFixed(2)),
-  );
-  const [target, setTarget] = useState<number>(Number(((defaultPrice || 0) * 1.025).toFixed(2)));
+  const initialBrackets = getOrientedOrderBrackets({
+    transactionType: initialTx,
+    isOptionOrFo,
+    price: defaultPrice || 0,
+  });
+  const [stopLoss, setStopLoss] = useState<number>(initialBrackets.stopLoss);
+  const [target, setTarget] = useState<number>(initialBrackets.target);
   const [isAmo] = useState<boolean>(false);
   const [liveUpstoxCharges, setLiveUpstoxCharges] = useState<{
     total: number;
@@ -132,30 +154,29 @@ export const useOrderFormState = ({
 
   useEffect(() => {
     if (!isOpen) return;
-    setPrice(defaultPrice || 100);
-    setTriggerPrice(Number(((defaultPrice || 0) * 0.99).toFixed(2)));
-
-    const slRatio = isOptionOrFo ? 0.85 : 0.95;
-    const tgtRatio = isOptionOrFo ? 1.35 : 1.1;
-
-    setStopLoss(
-      defaultStopLoss !== undefined
-        ? defaultStopLoss
-        : Number(((defaultPrice || 0) * slRatio).toFixed(2)),
+    const nextTx: OrderTransactionType = initialType || 'BUY';
+    const nextBrackets = getOrientedOrderBrackets({
+      transactionType: nextTx,
+      isOptionOrFo,
+      price: defaultPrice || 0,
+    });
+    setPrice(defaultPrice || 0);
+    setTriggerPrice(
+      Number(((defaultPrice || 0) * (nextTx === 'SELL' ? 1.01 : 0.99)).toFixed(2)),
     );
-    setTarget(
-      defaultTarget !== undefined
-        ? defaultTarget
-        : Number(((defaultPrice || 0) * tgtRatio).toFixed(2)),
+    setStopLoss(defaultStopLoss !== undefined ? defaultStopLoss : nextBrackets.stopLoss);
+    setTarget(defaultTarget !== undefined ? defaultTarget : nextBrackets.target);
+    setTransactionTypeState(nextTx);
+    setProductType(
+      getDefaultProductTypeForOrder({
+        isOptionOrFo,
+        transactionType: nextTx,
+        heldQuantity,
+        defaultProductType,
+      }),
     );
-    setTransactionType(initialType || 'BUY');
-    if (defaultProductType) {
-      setProductType(defaultProductType);
-    } else if (heldQuantity && heldQuantity > 0) {
-      setProductType('DELIVERY');
-    } else {
-      setProductType(isOptionOrFo ? 'INTRADAY' : 'DELIVERY');
-    }
+    setSubmitError(null);
+    setIsSubmitting(false);
   }, [
     isOpen,
     defaultPrice,
@@ -167,8 +188,27 @@ export const useOrderFormState = ({
     isOptionOrFo,
   ]);
 
+  const setTransactionType = (nextTx: OrderTransactionType) => {
+    setTransactionTypeState(nextTx);
+    setSubmitError(null);
+    const refPx = orderType === 'MARKET' ? defaultPrice || price || 0 : price || defaultPrice || 0;
+    const oriented = getOrientedOrderBrackets({
+      transactionType: nextTx,
+      isOptionOrFo,
+      price: refPx,
+    });
+    setStopLoss(oriented.stopLoss);
+    setTarget(oriented.target);
+    setTriggerPrice(Number((refPx * (nextTx === 'SELL' ? 1.01 : 0.99)).toFixed(2)));
+    if (!isOptionOrFo && nextTx === 'SELL' && !(heldQuantity && heldQuantity > 0)) {
+      setProductType('INTRADAY');
+    } else if (!isOptionOrFo && nextTx === 'BUY' && !defaultProductType) {
+      setProductType('DELIVERY');
+    }
+  };
+
   const effectivePrice =
-    orderType === 'MARKET' ? defaultPrice || price || 100 : price || defaultPrice || 100;
+    orderType === 'MARKET' ? defaultPrice || price || 0 : price || defaultPrice || 0;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -243,27 +283,55 @@ export const useOrderFormState = ({
   const isInsufficientMargin =
     transactionType === 'BUY' && estimatedMargin > effectiveAvailableBalance;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const orderDraftValidation = validateManualOrderDraft({
+    symbol,
+    effectivePrice,
+    isSpotIndex,
+    isOptionOrFo,
+    transactionType,
+    productType,
+    heldQuantity,
+    mode,
+    estimatedMargin,
+    effectiveAvailableBalance,
+    language,
+  });
+  const isOrderBlocked = orderDraftValidation.blocked;
+  const orderBlockedReason = orderDraftValidation.reason;
+  const orderWarning = orderDraftValidation.warning;
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isInsufficientMargin) return;
-    onPlaceOrder({
-      symbol,
-      instrumentKey,
-      transactionType,
-      orderType,
-      productType,
-      quantity,
-      price: orderType === 'MARKET' ? defaultPrice : price,
-      triggerPrice: orderType.includes('SL') ? triggerPrice : undefined,
-      stopLoss,
-      target,
-      is_amo: isAmo,
-    });
-    onClose();
+    if (isOrderBlocked || isSubmitting) return;
+    setSubmitError(null);
+    setIsSubmitting(true);
+    try {
+      const result = await onPlaceOrder({
+        symbol,
+        instrumentKey,
+        transactionType,
+        orderType,
+        productType,
+        quantity,
+        price: orderType === 'MARKET' ? defaultPrice : price,
+        triggerPrice: orderType.includes('SL') ? triggerPrice : undefined,
+        stopLoss,
+        target,
+        is_amo: isAmo,
+      });
+      if (result && result.success === false) {
+        setSubmitError(result.error || 'Order failed');
+        return;
+      }
+      onClose();
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return {
     isOptionOrFo,
+    isSpotIndex,
     transactionType,
     setTransactionType,
     orderType,
@@ -290,6 +358,11 @@ export const useOrderFormState = ({
     effectiveAvailableBalance,
     maxAffordableLots,
     isInsufficientMargin,
+    isOrderBlocked,
+    orderBlockedReason,
+    orderWarning,
+    submitError,
+    isSubmitting,
     handleSubmit,
   };
 };

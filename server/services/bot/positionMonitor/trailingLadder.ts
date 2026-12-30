@@ -36,9 +36,15 @@ export const computeTrailingStopLadder = ({
 }: TrailingLadderInput): number => {
   let candidateStopLoss = staticStopLossPrice;
 
-  const tier0NetTrigger = isMicroDeployedOpt ? 45 : 500;
-  const tier1NetTrigger = isMicroDeployedOpt ? 85 : 500;
-  const costFloorNetTrigger = isMicroDeployedOpt ? 70 : 350;
+  // 100% dynamic R-multiple triggers (zero hardcoded rupee profit numbers).
+  // Falls back purely to a percentage-of-notional risk estimate if a caller omits maxAllowedRupeeLoss.
+  const effectiveRiskUnit =
+    maxAllowedRupeeLoss > 0
+      ? maxAllowedRupeeLoss
+      : Math.max(1, (buyPrice - staticStopLossPrice) * (isMicroDeployedOpt ? 1 : 60));
+  const tier0NetTrigger = Math.round(effectiveRiskUnit * (isMicroDeployedOpt ? 0.25 : 0.78));
+  const tier1NetTrigger = Math.round(effectiveRiskUnit * (isMicroDeployedOpt ? 0.35 : 0.65));
+  const costFloorNetTrigger = Math.round(effectiveRiskUnit * (isMicroDeployedOpt ? 0.28 : 0.55));
   const costFloorMinPct = isMicroDeployedOpt ? 3.5 : 6.5;
   const effectivePeakNet = Math.max(posNetPnL, Number(peakNetProfit ?? 0));
   const slCushion = Math.max(0.25, Number((avgOptionAtr * 0.2).toFixed(2)));
@@ -56,7 +62,7 @@ export const computeTrailingStopLadder = ({
     effectivePeakNet >= maxAllowedRupeeLoss * 1.15 &&
     peakGainPct >= 5.0;
 
-  // Soft entry-cost floor: give non-micro trades room up to +6.5% / +₹350 net (or +0.85R net
+  // Soft entry-cost floor: give non-micro trades room up to +6.5% & +0.55R net (or +0.85R net
   // on multi-lot high-capital accounts) before lifting SL to entry price, so normal early
   // pullbacks never choke a rally while near-1R winners never flip into full -1R losses.
   if (
@@ -72,12 +78,15 @@ export const computeTrailingStopLadder = ({
   }
 
   // Tier 0: breakeven (including brokerage) once LTP clears it by a cushion.
-  // Relaxed to 10.0%/₹500 on non-micro trades to let positions breathe through normal pullbacks
-  // and capture full profit rallies (or 1.15R net profit on larger multi-lot accounts).
+  // Requires 10.0% / 0.78R (or 1.15R net profit on larger multi-lot accounts) to let positions
+  // breathe through normal pullbacks and capture full profit rallies.
+  // Multi-lot accounts keep tier1 loose zero-loss breakeven at +7.5% while requiring +10.0%
+  // before tight R-scaled profit-ratcheting so fast pops (+8.3%) aren't choked prematurely.
+  const isMultiLotCapital = !isMicroDeployedOpt && maxAllowedRupeeLoss >= buyPrice * 10;
   const tier0MinPct = isMicroDeployedOpt ? 6.5 : 10.0;
   const tier0MinPctForRupee = isMicroDeployedOpt ? 4.5 : 10.0;
   const tier1MinPctForRupee = isMicroDeployedOpt ? 5.5 : 7.5;
-  const tier2MinPctForRupee = isMicroDeployedOpt ? 6.0 : 8.0;
+  const tier2MinPctForRupee = isMicroDeployedOpt ? 6.0 : isMultiLotCapital ? 10.0 : 8.0;
 
   if (
     (peakGainPct >= tier0MinPct ||
@@ -110,16 +119,11 @@ export const computeTrailingStopLadder = ({
     );
   };
 
-  // Runner-friendly percentage OR R-scaled rupee-profit ladder: guarantees net profit while
-  // giving winning options room to survive 8%–11% intraday pullbacks into +20%..+40%+ waves.
-  // Scaling rupee triggers by maxAllowedRupeeLoss keeps ₹20k accounts unchanged while preventing
-  // ₹1L+ multi-lot positions from choking early at tiny rupee gains.
-  const tier1LadderNet = isMicroDeployedOpt
-    ? 220
-    : Math.max(550, Math.round(maxAllowedRupeeLoss * 0.85));
-  const tier2LadderNet = Math.max(1100, Math.round(maxAllowedRupeeLoss * 1.35));
-  const tier3LadderNet = Math.max(1900, Math.round(maxAllowedRupeeLoss * 2.1));
-  const tier4LadderNet = Math.max(3000, Math.round(maxAllowedRupeeLoss * 3.0));
+  // Runner-friendly percentage OR pure R-scaled profit ladder (zero fixed rupee thresholds).
+  const tier1LadderNet = Math.round(effectiveRiskUnit * (isMicroDeployedOpt ? 0.7 : 0.85));
+  const tier2LadderNet = Math.round(effectiveRiskUnit * 1.35);
+  const tier3LadderNet = Math.round(effectiveRiskUnit * 2.1);
+  const tier4LadderNet = Math.round(effectiveRiskUnit * 3.0);
   if (netPeakPoints > 0) {
     if (peakGainPct >= 40.0 || (effectivePeakNet >= tier4LadderNet && peakGainPct >= 18.0)) {
       ratchet(0.82, 0.94);
@@ -137,9 +141,7 @@ export const computeTrailingStopLadder = ({
 
   // Peak exhaustion tighten: only engage after meaningful runner gain (>=14% or >=1.5R net)
   // with realistic 3.5%–5.5% pullback room so minor wicks don't choke +20% waves early.
-  const exhaustionRupeeTrigger = isMicroDeployedOpt
-    ? 260
-    : Math.max(850, Math.round(maxAllowedRupeeLoss * 1.5));
+  const exhaustionRupeeTrigger = Math.round(effectiveRiskUnit * (isMicroDeployedOpt ? 0.95 : 1.5));
   if (
     isPeakExhaustion &&
     netPeakPoints > 0 &&

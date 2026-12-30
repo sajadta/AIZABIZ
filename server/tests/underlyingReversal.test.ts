@@ -57,3 +57,21 @@ test('detectUnderlyingReversal is neutral without indicators', () => {
   assert.equal(res.isUnderlyingParametersReversing, false);
   assert.equal(res.underlyingReversalDetails, '');
 });
+
+test('detectUnderlyingReversal never prints +- double sign when heavyweights are negative on PE reversal', () => {
+  const mixedBull = {
+    signalType: 'BUY',
+    indicators: {
+      emaCross: { ema9: 82500, ema21: 82400 },
+      supertrend: { signal: 'BUY' },
+      macd: { hist: 14.2 },
+    },
+    institutionalQuantAnalysis: { corporateHeavyweightScore: -23 },
+  };
+  const res = detectUnderlyingReversal(mixedBull, false);
+  assert.equal(res.isUnderlyingParametersReversing, true);
+  assert.match(res.underlyingReversalDetails, /Heavyweights -23/);
+  assert.match(res.underlyingReversalDetails, /MACD \+14\.20/);
+  assert.doesNotMatch(res.underlyingReversalDetails, /\+-/);
+});
+

@@ -123,7 +123,7 @@ const UnlockedTradingTerminal: React.FC<UnlockedTradingTerminalProps> = ({
   // Bot state
   const [botConfig, setBotConfig] = useState<BotConfig>(DEFAULT_BOT_CONFIG);
 
-  const { handleModeChange, handleToggleBot, handleIndexFocus } = useAppShellActions({
+  const { handleModeChange, handleToggleBot } = useAppShellActions({
     setMode,
     setBotConfig,
   });
@@ -360,7 +360,6 @@ const UnlockedTradingTerminal: React.FC<UnlockedTradingTerminalProps> = ({
           onSelectSymbol: (sym: string, key?: string) => {
             setSelectedSymbol(sym);
             if (key) setSelectedInstrumentKey(key);
-            handleIndexFocus(sym);
           },
         }}
         inspection={{ botLogs, language }}
@@ -379,6 +378,7 @@ const UnlockedTradingTerminal: React.FC<UnlockedTradingTerminalProps> = ({
       <AppWorkspace
         quotes={quotes}
         selectedSymbol={selectedSymbol}
+        selectedInstrumentKey={selectedInstrumentKey}
         setSelectedSymbol={setSelectedSymbol}
         setSelectedInstrumentKey={setSelectedInstrumentKey}
         language={language}

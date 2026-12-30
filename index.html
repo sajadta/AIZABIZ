@@ -18,12 +18,89 @@
     <title>AIZABIZ - Live Algo Trading Terminal</title>
   </head>
   <body class="bg-[#070a12] text-white" style="background-color: #070a12; color: #f8fafc; margin: 0; padding: 0; width: 100%; height: 100%;">
-    <div id="root" style="width: 100%; height: 100%;"></div>
+    <div id="root" style="width: 100%; height: 100%;">
+      <div id="aizabiz-boot-splash" style="min-height:100vh;width:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#070a12;color:#e2e8f0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;text-align:center;padding:24px;box-sizing:border-box;">
+        <div style="width:42px;height:42px;border-radius:9999px;border:3px solid rgba(16,185,129,0.22);border-top-color:#10b981;animation:aizabizSpin 0.85s linear infinite;margin-bottom:16px;"></div>
+        <div style="font-size:18px;font-weight:800;letter-spacing:0.04em;color:#ffffff;">AIZABIZ PRO</div>
+        <div id="aizabiz-boot-msg" style="font-size:13px;color:#94a3b8;margin-top:6px;">Loading trading terminal...</div>
+      </div>
+      <style>@keyframes aizabizSpin{to{transform:rotate(360deg)}}</style>
+    </div>
+    <script>
+      (function () {
+        var recovered = false;
+        function clearCachesAndReload() {
+          try {
+            var p = [];
+            if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
+              p.push(navigator.serviceWorker.getRegistrations().then(function (regs) {
+                return Promise.all(regs.map(function (r) { return r.unregister(); }));
+              }));
+            }
+            if ('caches' in window && caches.keys) {
+              p.push(caches.keys().then(function (keys) {
+                return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+              }));
+            }
+            Promise.allSettled(p).finally(function () {
+              var sep = window.location.search ? '&' : '?';
+              window.location.replace(window.location.pathname + window.location.search + sep + 'cb=' + Date.now());
+            });
+          } catch (e) {
+            window.location.reload();
+          }
+        }
+        function showBootRecovery(reason) {
+          if (recovered) return;
+          var splash = document.getElementById('aizabiz-boot-splash');
+          if (!splash) return;
+          recovered = true;
+          splash.innerHTML = '';
+          var title = document.createElement('div');
+          title.textContent = 'AIZABIZ PRO';
+          title.style.cssText = 'font-size:18px;font-weight:800;color:#ffffff;margin-bottom:8px;';
+          var msg = document.createElement('div');
+          msg.textContent = reason || 'Failed to load latest preview. Please reload to clear stale cache.';
+          msg.style.cssText = 'font-size:13px;color:#cbd5e1;max-width:340px;line-height:1.5;margin-bottom:16px;';
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = 'Clear Cache & Reload';
+          btn.style.cssText = 'padding:10px 18px;border-radius:12px;border:none;background:#10b981;color:#052e16;font-weight:800;font-size:13px;cursor:pointer;';
+          btn.onclick = clearCachesAndReload;
+          splash.appendChild(title);
+          splash.appendChild(msg);
+          splash.appendChild(btn);
+        }
+        window.addEventListener('error', function (ev) {
+          var el = ev && ev.target;
+          if (el && (el.tagName === 'SCRIPT' || el.tagName === 'LINK')) {
+            showBootRecovery('A required app file failed to load. Tap below to refresh.');
+          } else if (document.getElementById('aizabiz-boot-splash')) {
+            showBootRecovery('A startup error prevented the screen from loading. Tap below to reload.');
+          }
+        }, true);
+        window.addEventListener('unhandledrejection', function () {
+          if (document.getElementById('aizabiz-boot-splash')) {
+            showBootRecovery('A startup error occurred while loading the terminal. Tap below to reload.');
+          }
+        });
+        setTimeout(function () {
+          if (document.getElementById('aizabiz-boot-splash')) {
+            showBootRecovery('Loading is taking longer than usual. Tap below to clear cache and reload.');
+          }
+        }, 12000);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
     <script>
       if ('serviceWorker' in navigator) {
-        window.addEventListener('load', () => {
-          navigator.serviceWorker.register('/sw.js').catch(() => {});
+        window.addEventListener('load', function () {
+          navigator.serviceWorker
+            .register('/sw.js', { scope: '/', updateViaCache: 'none' })
+            .then(function (reg) {
+              if (reg && typeof reg.update === 'function') reg.update().catch(function () {});
+            })
+            .catch(function () {});
         });
       }
     </script>

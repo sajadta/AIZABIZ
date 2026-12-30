@@ -27,7 +27,7 @@ export const useChartCandles = ({
     candlesInFlightRef.current = true;
     const ctrl = new AbortController();
     candlesAbortRef.current = ctrl;
-    const timeoutId = setTimeout(() => ctrl.abort(), 5500);
+    const timeoutId = setTimeout(() => ctrl.abort(), 8500);
 
     const token = accessToken || '';
     const headers: Record<string, string> = {};
@@ -69,7 +69,7 @@ export const useChartCandles = ({
 
   useEffect(() => {
     fetchRealCandles();
-    const candleIntervalTimer = setInterval(fetchRealCandles, 5000);
+    const candleIntervalTimer = setInterval(fetchRealCandles, 3000);
     return () => {
       candlesAbortRef.current?.abort();
       candlesInFlightRef.current = false;

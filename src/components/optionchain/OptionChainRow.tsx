@@ -82,11 +82,11 @@ export const OptionChainRow: React.FC<OptionChainRowProps> = ({
         {Number(s.callIV || 0).toFixed(1)}%
       </td>
 
-      {/* 4. CALL LTP & 1-TAP BUY */}
+      {/* 4. CALL LTP & 1-TAP BUY / SHORT SELL */}
       <td
         className={`py-1.5 px-2.5 text-right font-bold text-emerald-400 border-r border-slate-800 whitespace-nowrap ${isITMCall ? 'bg-emerald-950/15' : ''}`}
       >
-        <div className="flex items-center justify-end gap-1.5">
+        <div className="flex items-center justify-end gap-1">
           <button
             type="button"
             onClick={() =>
@@ -102,6 +102,22 @@ export const OptionChainRow: React.FC<OptionChainRowProps> = ({
             title="Click to Buy Call (CE)"
           >
             ₹{callLtp.toFixed(1)}
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              onSelectOptionTrade(
+                'SELL',
+                `${underlyingSymbol} ${s.strikePrice} CE`,
+                callLtp,
+                s.callInstrumentKey,
+                s.lotSize || chainLotSize,
+              )
+            }
+            className="px-1.5 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/35 text-rose-300 text-[10px] font-black transition active:scale-95"
+            title="Short Sell Call (CE)"
+          >
+            S
           </button>
           {onViewChart && (
             <button
@@ -129,11 +145,11 @@ export const OptionChainRow: React.FC<OptionChainRowProps> = ({
         {isATM && <span className="block text-[7px] text-amber-400 font-black uppercase">ATM</span>}
       </td>
 
-      {/* 6. PUT LTP & 1-TAP BUY */}
+      {/* 6. PUT LTP & 1-TAP BUY / SHORT SELL */}
       <td
         className={`py-1.5 px-2.5 text-left font-bold text-rose-400 whitespace-nowrap ${isITMPut ? 'bg-rose-950/15' : ''}`}
       >
-        <div className="flex items-center justify-start gap-1.5">
+        <div className="flex items-center justify-start gap-1">
           {onViewChart && (
             <button
               type="button"
@@ -162,6 +178,22 @@ export const OptionChainRow: React.FC<OptionChainRowProps> = ({
             title="Click to Buy Put (PE)"
           >
             ₹{putLtp.toFixed(1)}
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              onSelectOptionTrade(
+                'SELL',
+                `${underlyingSymbol} ${s.strikePrice} PE`,
+                putLtp,
+                s.putInstrumentKey,
+                s.lotSize || chainLotSize,
+              )
+            }
+            className="px-1.5 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/35 text-rose-300 text-[10px] font-black transition active:scale-95"
+            title="Short Sell Put (PE)"
+          >
+            S
           </button>
         </div>
       </td>

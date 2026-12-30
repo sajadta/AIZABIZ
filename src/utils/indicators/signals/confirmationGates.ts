@@ -125,7 +125,7 @@ export function applyConfirmationGates(params: ConfirmationGateParams): Confirma
     ((currentLtp >= last.open && move1m >= 0) ||
       (prev.close > prev.open && currentLtp >= prev.close * 0.9997) ||
       (move2m > 0 && move3m > 0 && currentLtp >= prev.close * 0.9995)) &&
-    (move2m > 0 || move3m > 0 || move5m > 0) &&
+    ((move2m > 0 && move5m > 0) || (move3m > 0 && move5m > 0)) &&
     (currentLtp >= ema9 * 0.9995 || (currentLtp > prev.high && move1m > 0)) &&
     (ema9 >= ema21 * 0.999 ||
       (readings.supertrend.signal === 'BUY' && currentLtp >= ema21 * 0.9995)) &&
@@ -147,7 +147,7 @@ export function applyConfirmationGates(params: ConfirmationGateParams): Confirma
     ((currentLtp <= last.open && move1m <= 0) ||
       (prev.close < prev.open && currentLtp <= prev.close * 1.0003) ||
       (move2m < 0 && move3m < 0 && currentLtp <= prev.close * 1.0005)) &&
-    (move2m < 0 || move3m < 0 || move5m < 0) &&
+    ((move2m < 0 && move5m < 0) || (move3m < 0 && move5m < 0)) &&
     (currentLtp <= ema9 * 1.0005 || (currentLtp < prev.low && move1m < 0)) &&
     (ema9 <= ema21 * 1.001 ||
       (readings.supertrend.signal === 'SELL' && currentLtp <= ema21 * 1.0005)) &&

@@ -209,3 +209,44 @@ test('evaluateAntiChaseGuard blocks Dec 24 NIFTY 25450 PE parabolic 15m surge ev
   assert.equal(res.blocked, true);
   assert.match(res.reason || '', /parabolic 15m surge/i);
 });
+
+test('evaluateAntiChaseGuard blocks buying at 30m maximum price zone without pullback or high breakout volume', () => {
+  // Steady climb over 18 minutes from ₹100 to ₹114 (+14% 30m swing, sitting at 98% of range, only 0.2% off high)
+  const bars: Array<[number, number, number, number]> = [];
+  for (let i = 0; i < 18; i++) {
+    const p = 114 - i * 0.78;
+    bars.push([p - 0.3, p + 0.2, p - 0.5, p]);
+  }
+  const blocked = evaluateAntiChaseGuard({
+    liveOptLtp: 113.9,
+    chainSnapshotLtp: 113.2,
+    optRawCandles: makeOptionBarsNewestFirst(bars),
+    underlyingCandles: makeUnderlying([25000, 25002, 25004, 25006], 25004),
+    underlyingLiveLtp: 25006,
+    isBullish: true,
+    underlyingRsi: 60,
+    underlyingAtr: 20,
+    rvol: 1.1,
+  });
+  assert.equal(blocked.blocked, true);
+  assert.match(blocked.reason || '', /30m maximum price zone|15m low/i);
+
+  // Underlying pushed >= 2.2x ATR in 5m and sits at 20m high (top 10%) -> BLOCK
+  const uCloses = Array.from({ length: 18 }, (_, i) => (i < 13 ? 25000 + i : 25013 + (i - 12) * 10));
+  const uBlocked = evaluateAntiChaseGuard({
+    liveOptLtp: 102,
+    chainSnapshotLtp: 101.5,
+    optRawCandles: makeOptionBarsNewestFirst([
+      [101.5, 102.2, 101, 102],
+      [101, 101.8, 100.5, 101.5],
+    ]),
+    underlyingCandles: makeUnderlying(uCloses, uCloses[uCloses.length - 1] - 4),
+    underlyingLiveLtp: uCloses[uCloses.length - 1],
+    isBullish: true,
+    underlyingRsi: 65,
+    underlyingAtr: 18,
+    rvol: 1.2,
+  });
+  assert.equal(uBlocked.blocked, true);
+  assert.match(uBlocked.reason || '', /20m extreme|3m impulse/i);
+});

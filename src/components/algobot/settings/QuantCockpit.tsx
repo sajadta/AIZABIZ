@@ -165,21 +165,16 @@ export const QuantCockpit: React.FC<QuantCockpitProps> = ({
             </div>
             <div className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800">
               <span className="text-slate-400 block text-[10px] font-sans">
-                {language === 'ml' ? 'സ്ട്രാറ്റജി & ഡയറക്ഷൻ:' : 'Strategy & Direction:'}
+                {language === 'ml' ? 'എക്സിക്യൂഷൻ മോഡ്:' : 'Execution Mode:'}
               </span>
               <span className="text-emerald-300 font-bold">
-                {botConfig.selectedStrategy === 'SUPERTREND_EMA_CONFLUENCE'
-                  ? '⚡ SuperTrend + EMA'
-                  : botConfig.selectedStrategy === 'RSI_MOMENTUM_BREAKOUT'
-                    ? '⚡ RSI Momentum Breakout'
-                    : botConfig.selectedStrategy === 'VWAP_INSTITUTIONAL_REVERSION'
-                      ? '⚡ VWAP Reversion'
-                      : '⚡ 7-Layer Profit Matrix'}{' '}
-                ({botConfig.optionStrategyMode === 'OPTION_SELLING'
+                ⚡ Autonomous Quant (
+                {botConfig.optionStrategyMode === 'OPTION_SELLING'
                   ? 'SELL'
                   : botConfig.optionStrategyMode === 'OPTION_BUYING'
                     ? 'BUY'
-                    : 'HYBRID'})
+                    : 'HYBRID'}
+                )
               </span>
             </div>
             <div className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800">
@@ -222,8 +217,8 @@ export const QuantCockpit: React.FC<QuantCockpitProps> = ({
                   </span>
                   <span className="text-[10px] text-slate-400 block mt-0.5">
                     {language === 'ml'
-                      ? 'ഇക്വിറ്റി ഓഹരികൾ അൽഗോരിതത്തിൽ നിന്നും ഒഴിവാക്കി. Nifty 50, BankNifty, Sensex, FinNifty സൂചികകളിലെ ഉയർന്ന ഗുണനിലവാരമുള്ള ATM/ITM ഓപ്ഷനുകൾ മാത്രം ട്രേഡ് ചെയ്യുന്നു.'
-                      : 'Equity stocks are permanently excluded. Algo strictly trades high-conviction ATM/ITM index options only.'}
+                      ? 'ഇക്വിറ്റി ഓഹരികൾ അൽഗോരിതത്തിൽ നിന്നും ഒഴിവാക്കി. Nifty 50, BankNifty, Sensex, FinNifty, MidcpNifty, Bankex സൂചികകളിലെ ഉയർന്ന ഗുണനിലവാരമുള്ള ATM/ITM ഓപ്ഷനുകൾ മാത്രം ട്രേഡ് ചെയ്യുന്നു.'
+                      : 'Equity stocks are permanently excluded. Algo strictly trades high-conviction ATM/ITM options across all 6 indices.'}
                   </span>
                 </div>
               </div>

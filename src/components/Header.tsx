@@ -93,15 +93,15 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header className="w-full max-w-full min-w-0 bg-[#080c16]/95 backdrop-blur-md border-b border-slate-800/90 sticky top-0 z-40 px-2 sm:px-6 py-1.5 overflow-x-hidden shrink-0 shadow-lg shadow-black/30">
-      <div className="w-full max-w-[1720px] mx-auto flex items-center justify-between gap-1 sm:gap-4 min-w-0">
+      <div className="w-full max-w-[1720px] mx-auto flex items-center justify-between gap-1 sm:gap-2 xl:gap-3 min-w-0">
         {/* Brand & Market Status */}
-        <div className="flex items-center gap-1 sm:gap-3 min-w-0 shrink">
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-2.5 min-w-0 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <div
-              style={{ width: '32px', height: '32px', minWidth: '32px', minHeight: '32px' }}
-              className="sm:w-9 sm:h-9 rounded-xl bg-gradient-to-br from-emerald-500/30 via-slate-800 to-indigo-500/30 border border-emerald-500/40 p-0.5 shadow-md shadow-emerald-950/50 flex items-center justify-center shrink-0"
+              style={{ width: '28px', height: '28px', minWidth: '28px', minHeight: '28px' }}
+              className="sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-gradient-to-br from-emerald-500/30 via-slate-800 to-indigo-500/30 border border-emerald-500/40 p-0.5 shadow-md shadow-emerald-950/50 flex items-center justify-center shrink-0"
             >
-              <div className="w-full h-full bg-[#090d16] rounded-[8px] flex items-center justify-center overflow-hidden">
+              <div className="w-full h-full bg-[#090d16] rounded-[6px] sm:rounded-[8px] flex items-center justify-center overflow-hidden">
                 <img
                   src="/aizabiz-logo.jpg"
                   alt="AIZABIZ Logo"
@@ -119,16 +119,16 @@ export const Header: React.FC<HeaderProps> = ({
                 />
               </div>
             </div>
-            <div>
+            <div className="whitespace-nowrap">
               <div className="flex items-center gap-1">
-                <span className="text-xs sm:text-lg font-black tracking-tight text-white drop-shadow-sm">
+                <span className="text-[11px] sm:text-base xl:text-lg font-black tracking-tight text-white drop-shadow-sm">
                   AIZA<span className="text-emerald-400">BIZ</span>
                 </span>
-                <span className="px-1 py-0.2 rounded text-[7px] sm:text-[10px] font-extrabold uppercase tracking-wider bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                <span className="hidden min-[420px]:inline-block px-1 py-0.2 rounded text-[7px] sm:text-[10px] font-extrabold uppercase tracking-wider bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
                   PRO
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400 font-medium hidden md:block">
+              <p className="text-[11px] text-slate-400 font-medium hidden 2xl:block">
                 {language === 'ml'
                   ? 'ഓട്ടോമേറ്റഡ് ട്രേഡിംഗ് പ്ലാറ്റ്ഫോം'
                   : 'Live Algorithmic Execution Terminal'}
@@ -136,7 +136,7 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           </div>
 
-          {/* Mode Switcher - Compact mobile pill with min 40px touch target */}
+          {/* Mode Switcher - Compact mobile pill */}
           <div className="flex sm:hidden items-center shrink-0">
             <button
               id="btn-mode-mobile"
@@ -148,7 +148,7 @@ export const Header: React.FC<HeaderProps> = ({
                   setMode('PAPER_TRADING');
                 }
               }}
-              className={`min-h-[36px] px-2 py-1 rounded-lg text-[9px] font-extrabold flex items-center justify-center gap-1 border transition active:scale-95 touch-manipulation select-none ${
+              className={`min-h-[30px] px-1.5 py-0.5 rounded-lg text-[9px] font-extrabold flex items-center justify-center gap-0.5 border transition active:scale-95 touch-manipulation select-none ${
                 mode === 'UPSTOX_LIVE'
                   ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.25)]'
                   : 'bg-blue-500/20 border-blue-500/40 text-blue-300 shadow-[0_0_12px_rgba(59,130,246,0.25)]'
@@ -156,9 +156,9 @@ export const Header: React.FC<HeaderProps> = ({
               title={mode === 'UPSTOX_LIVE' ? 'Switch to Paper Mode' : 'Switch to Upstox Live Mode'}
             >
               {mode === 'UPSTOX_LIVE' ? (
-                <Zap className="w-3 h-3 text-emerald-400" />
+                <Zap className="w-2.5 h-2.5 text-emerald-400" />
               ) : (
-                <ShieldCheck className="w-3 h-3 text-blue-400" />
+                <ShieldCheck className="w-2.5 h-2.5 text-blue-400" />
               )}
               <span>{mode === 'UPSTOX_LIVE' ? 'LIVE' : 'PAPER'}</span>
             </button>

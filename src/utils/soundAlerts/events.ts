@@ -12,8 +12,8 @@ export interface LightingAlertBannerState {
   pnl?: number;
 }
 
-export function getIstMarketSessionStatus() {
-  const s = getLiveIstMarketSessionStatus();
+export function getIstMarketSessionStatus(holidayDescription?: string) {
+  const s = getLiveIstMarketSessionStatus(holidayDescription);
   const phaseMap: Record<string, string> = {
     PRE_MARKET: 'PRE_MARKET',
     OPENING_SETTLE_915_918: 'OPENING_VOLATILITY',
@@ -22,6 +22,7 @@ export function getIstMarketSessionStatus() {
     EOD_SQUAREOFF_1515_1530: 'LATE_AFTERNOON_CUTOFF',
     POST_MARKET_CLOSED: 'CLOSED_POST_MARKET',
     WEEKEND_CLOSED: 'CLOSED_WEEKEND',
+    HOLIDAY_CLOSED: 'CLOSED_HOLIDAY',
   };
   return {
     ...s,

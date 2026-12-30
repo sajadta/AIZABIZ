@@ -10,6 +10,7 @@ import { savePostgresDb, getPaperInitialCapital } from "../services/persistence"
 import { getLiveOutboundIp } from "../services/tokenSync";
 import { wss } from "../realtime";
 import { buildSupervisorAuditReport, supervisorState, startSupervisorEngine } from "./bot/supervisor";
+import { registerQuantPulseRoutes } from "./bot/quantPulse";
 import { maskSecret, requireTerminalAuth } from "../lib/securityLock";
 
 const ai = new GoogleGenAI({
@@ -26,6 +27,7 @@ const sanitizeBotConfigResponse = () => ({
 
 export function registerBotRoutes(app: express.Application) {
   startSupervisorEngine();
+  registerQuantPulseRoutes(app);
 
   // ---------------------------------------------------------
   // ALGO BOT ENGINE (BACKEND - ALWAYS ACTIVE 24x7 CLOUD ENGINE)

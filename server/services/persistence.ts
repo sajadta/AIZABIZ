@@ -16,6 +16,7 @@ import {
 } from './tradeHistoryArchive';
 import {
   botConfig,
+  botLogs,
   upstoxConfig,
   paperOrders,
   paperPositions,
@@ -178,6 +179,7 @@ export async function savePostgresDb() {
 
   const dbData = {
     botConfig,
+    botLogs: botLogs.slice(0, 100),
     upstoxConfig,
     securityLockState,
     activeAutoOtpSession,
@@ -251,6 +253,9 @@ async function runLoadPostgresDb(): Promise<void> {
       if (data.botConfig) {
         Object.assign(botConfig, data.botConfig);
       }
+      if (Array.isArray(data.botLogs) && data.botLogs.length > 0) {
+        botLogs.splice(0, botLogs.length, ...data.botLogs.slice(0, 100));
+      }
       if (data.upstoxConfig) Object.assign(upstoxConfig, data.upstoxConfig);
       if (data.securityLockState) {
         if (data.securityLockState.passHash && data.securityLockState.passSalt) {
@@ -309,6 +314,9 @@ async function runLoadPostgresDb(): Promise<void> {
       const data = rows[0].data as any;
       if (data.botConfig) {
         Object.assign(botConfig, data.botConfig);
+      }
+      if (Array.isArray(data.botLogs) && data.botLogs.length > 0) {
+        botLogs.splice(0, botLogs.length, ...data.botLogs.slice(0, 100));
       }
       if (data.upstoxConfig) Object.assign(upstoxConfig, data.upstoxConfig);
       if (data.securityLockState) {

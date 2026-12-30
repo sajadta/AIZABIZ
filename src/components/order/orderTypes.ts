@@ -42,6 +42,6 @@ export interface OrderModalProps {
     stopLoss?: number;
     target?: number;
     is_amo?: boolean;
-  }) => void;
+  }) => Promise<{ success: boolean; error?: string } | void> | void;
   language: Language;
 }

@@ -1,14 +1,14 @@
 // Historical and intraday candle route.
 import type { Request, Response } from "express";
-import { upstoxConfig, globalLiveQuotes, intradayCandleCache, paperPositions, paperTradeHistory } from "../../../state";
-import { getInstrumentKey, aggregateCandles } from "../../../lib/instruments";
+import { upstoxConfig, globalLiveQuotes, intradayCandleCache, paperPositions, paperTradeHistory, subscribedKeys } from "../../../state";
+import { getInstrumentKey, aggregateCandles, isNumericOptionInstrumentKey, resolveRealOptionInstrumentKey } from "../../../lib/instruments";
 import { YAHOO_NSE_MAP } from "../../../data/yahooMap";
 import { requireTerminalAuth } from "../../../lib/securityLock";
 import { getTodayIstDateString, getIstDateOffsetString } from "../../../lib/history/timeUtils";
 
 export function registerCandleRoutes(app: any) {
   app.get("/api/market/candles", requireTerminalAuth, async (req: Request, res: Response) => {
-    const symbol = req.query.symbol as string as string;
+    const symbol = req.query.symbol as string;
     const interval = (req.query.interval as string) || "1m";
     const token =
       req.headers.authorization?.replace("Bearer ", "") ||
@@ -25,14 +25,35 @@ export function registerCandleRoutes(app: any) {
 
     try {
       const rawKey = String(req.query.instrumentKey || "").trim();
-      const instrumentKey = rawKey ? getInstrumentKey(rawKey) : getInstrumentKey(symbol);
+      let instrumentKey = rawKey ? getInstrumentKey(rawKey) : getInstrumentKey(symbol);
       const normInterval = interval.toLowerCase().trim();
       const isOptionContract =
         /\b(CE|PE|CALL|PUT)\b/.test(symbol.toUpperCase()) ||
-        symbol.toUpperCase().endsWith("CE") ||
-        symbol.toUpperCase().endsWith("PE") ||
+        /\d\s*(CE|PE)$/.test(symbol.toUpperCase()) ||
         instrumentKey.startsWith("NSE_FO|") ||
         instrumentKey.startsWith("BSE_FO|");
+      if (isOptionContract && !isNumericOptionInstrumentKey(instrumentKey) && token) {
+        const realOptKey = await resolveRealOptionInstrumentKey(symbol, token, instrumentKey).catch(() => null);
+        if (realOptKey) {
+          instrumentKey = realOptKey;
+          paperPositions.forEach((pos: any) => {
+            if (pos && pos.symbol === symbol && !isNumericOptionInstrumentKey(pos.instrumentKey)) {
+              pos.instrumentKey = realOptKey;
+            }
+          });
+        }
+      }
+      if (
+        instrumentKey &&
+        (instrumentKey.startsWith("NSE_INDEX|") ||
+          instrumentKey.startsWith("BSE_INDEX|") ||
+          instrumentKey.startsWith("NSE_EQ|") ||
+          isNumericOptionInstrumentKey(instrumentKey)) &&
+        !subscribedKeys.has(instrumentKey) &&
+        subscribedKeys.size < 45
+      ) {
+        subscribedKeys.add(instrumentKey);
+      }
       let url = "";
 
       // Upstox API v2 historical candle interval accepts one of (1minute,30minute,day,week,month)
@@ -46,7 +67,7 @@ export function registerCandleRoutes(app: any) {
 
       let data: any = { status: "error" };
       const cachedIntraday = intradayCandleCache[instrumentKey];
-      if (normInterval !== "1d" && cachedIntraday && Date.now() - cachedIntraday.timestamp < 5000) {
+      if (normInterval !== "1d" && cachedIntraday && Date.now() - cachedIntraday.timestamp < 2500) {
         data = { status: "success", data: { candles: cachedIntraday.raw } };
       } else if (token) {
         const response = await fetch(url, {
@@ -106,8 +127,8 @@ export function registerCandleRoutes(app: any) {
         }
       }
 
-      // Automatic Real NSE/BSE Candle Fallback via Yahoo Finance if Upstox token is expired or unavailable
-      if (!data?.data?.candles || data.data.candles.length === 0) {
+      // Automatic Real NSE/BSE Candle Fallback via Yahoo Finance for indices/equities (skip for F&O option contracts)
+      if (!isOptionContract && (!data?.data?.candles || data.data.candles.length === 0)) {
         const mapped = YAHOO_NSE_MAP.find(
           (m) => m.instrumentKey === instrumentKey || m.symbol.toUpperCase() === symbol.toUpperCase(),
         );

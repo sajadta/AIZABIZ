@@ -19,7 +19,7 @@ export const hudTickerStepsMl = [
   {
     title: 'മൾട്ടി-സൂചിക സ്കാനർ',
     badge: 'ഓൾ ഇൻഡക്സ് ആൽഫ (Full Auto)',
-    text: 'NIFTY, BANKNIFTY, SENSEX, FINNIFTY, MIDCPNIFTY ഒരേസമയം ലൈവ് സ്കാൻ ചെയ്യുന്നു: ഏറ്റവും ഉയർന്ന ലാഭസാധ്യതയുള്ള സൂചിക ബോട്ട് സ്വയം എടുക്കുന്നു...',
+    text: 'NIFTY, BANKNIFTY, SENSEX, FINNIFTY, MIDCPNIFTY, BANKEX ഒരേസമയം ലൈവ് സ്കാൻ ചെയ്യുന്നു: ഏറ്റവും ഉയർന്ന ലാഭസാധ്യതയുള്ള സൂചിക ബോട്ട് സ്വയം എടുക്കുന്നു...',
   },
   {
     title: 'ഡയറക്ഷൻ സ്ഥിരീകരണം',
@@ -52,7 +52,7 @@ export const hudTickerStepsEn = [
   {
     title: 'Multi-Index Alpha',
     badge: 'ALL INDICES (Full Auto)',
-    text: 'Scanning NIFTY, BANKNIFTY, SENSEX, FINNIFTY, MIDCPNIFTY simultaneously: Algo automatically executes the highest profit index...',
+    text: 'Scanning NIFTY, BANKNIFTY, SENSEX, FINNIFTY, MIDCPNIFTY & BANKEX simultaneously: Algo automatically executes the highest profit index...',
   },
   {
     title: 'Directional Bias',

@@ -9,6 +9,12 @@ export interface UnderlyingReversalResult {
 export const isCallOptionSymbol = (symbol: string | undefined): boolean =>
   /(?:\b|\d)CE(?:\b|$)/i.test(symbol || '');
 
+const fmtSigned = (n: number, decimals = 0): string => {
+  const safe = Number.isFinite(n) ? n : 0;
+  const prefix = safe >= 0 ? '+' : '';
+  return `${prefix}${decimals > 0 ? safe.toFixed(decimals) : String(safe)}`;
+};
+
 export const detectUnderlyingReversal = (
   underlyingSignal: any,
   isCallOption: boolean,
@@ -18,11 +24,12 @@ export const detectUnderlyingReversal = (
 
   const corpScoreLive =
     underlyingSignal?.institutionalQuantAnalysis?.corporateHeavyweightScore ?? 0;
+  const macdHistVal = Number(ind.macd?.hist ?? 0);
 
   if (isCallOption) {
     const emaTurnedBear = ind.emaCross?.ema9 < ind.emaCross?.ema21;
     const stTurnedSell = ind.supertrend?.signal === 'SELL';
-    const macdTurnedBear = ind.macd?.hist < 0;
+    const macdTurnedBear = macdHistVal < 0;
     const oppSignal = underlyingSignal?.signalType === 'SELL';
     if (
       oppSignal ||
@@ -32,7 +39,7 @@ export const detectUnderlyingReversal = (
     ) {
       return {
         isUnderlyingParametersReversing: true,
-        underlyingReversalDetails: `Underlying Index Parameters Reversed against CE (EMA9 < EMA21, MACD ${ind.macd?.hist?.toFixed(2)}, Heavyweights ${corpScoreLive})`,
+        underlyingReversalDetails: `Underlying Index Parameters Reversed against CE (EMA9 < EMA21, MACD ${fmtSigned(macdHistVal, 2)}, Heavyweights ${fmtSigned(corpScoreLive)})`,
       };
     }
     return { isUnderlyingParametersReversing: false, underlyingReversalDetails: '' };
@@ -40,7 +47,7 @@ export const detectUnderlyingReversal = (
 
   const emaTurnedBull = ind.emaCross?.ema9 > ind.emaCross?.ema21;
   const stTurnedBuy = ind.supertrend?.signal === 'BUY';
-  const macdTurnedBull = ind.macd?.hist > 0;
+  const macdTurnedBull = macdHistVal > 0;
   const oppSignal = underlyingSignal?.signalType === 'BUY';
   if (
     oppSignal ||
@@ -50,7 +57,7 @@ export const detectUnderlyingReversal = (
   ) {
     return {
       isUnderlyingParametersReversing: true,
-      underlyingReversalDetails: `Underlying Index Parameters Reversed against PE (EMA9 > EMA21, MACD +${ind.macd?.hist?.toFixed(2)}, Heavyweights +${corpScoreLive})`,
+      underlyingReversalDetails: `Underlying Index Parameters Reversed against PE (EMA9 > EMA21, MACD ${fmtSigned(macdHistVal, 2)}, Heavyweights ${fmtSigned(corpScoreLive)})`,
     };
   }
   return { isUnderlyingParametersReversing: false, underlyingReversalDetails: '' };

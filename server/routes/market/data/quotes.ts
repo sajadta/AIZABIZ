@@ -1,7 +1,7 @@
 // Live market quotes route with NSE fallback feed.
 import type { Request, Response } from "express";
 import { upstoxConfig, getLastQuotesCache } from "../../../state";
-import { refreshCentralUpstoxQuotes, fetchRealNseQuotesFallback } from "../../../services/marketData";
+import { refreshCentralUpstoxQuotes, fetchRealNseQuotesFallback, getCachedYahooFallbackQuotes } from "../../../services/marketData";
 import { requireTerminalAuth } from "../../../lib/securityLock";
 
 export function registerQuoteRoutes(app: any) {
@@ -19,8 +19,7 @@ export function registerQuoteRoutes(app: any) {
       const result = await refreshCentralUpstoxQuotes(token, customSymbols);
       if (result.quotes.length > 0) {
         if (!customSymbols) {
-          // Also merge commodities and global feeds if Upstox segment doesn't provide MCX/Global
-          const fallbackQuotes = await fetchRealNseQuotesFallback();
+          const fallbackQuotes = getCachedYahooFallbackQuotes();
           const mergedMap = new Map<string, any>();
           result.quotes.forEach((q: any) => {
             if (q && (q.instrumentKey || q.symbol)) {

@@ -39,6 +39,11 @@ export const OrderModal: React.FC<OrderModalProps> = (props) => {
     effectiveAvailableBalance,
     maxAffordableLots,
     isInsufficientMargin,
+    isOrderBlocked,
+    orderBlockedReason,
+    orderWarning,
+    submitError,
+    isSubmitting,
     handleSubmit,
   } = useOrderFormState(props);
 
@@ -195,6 +200,10 @@ export const OrderModal: React.FC<OrderModalProps> = (props) => {
             estimatedBrokerageAndTaxes={estimatedBrokerageAndTaxes}
             estimatedMargin={estimatedMargin}
             isInsufficientMargin={isInsufficientMargin}
+            isOrderBlocked={isOrderBlocked}
+            orderBlockedReason={orderBlockedReason}
+            orderWarning={orderWarning}
+            submitError={submitError}
             effectiveAvailableBalance={effectiveAvailableBalance}
             isOptionOrFo={isOptionOrFo}
             maxAffordableLots={maxAffordableLots}
@@ -213,9 +222,9 @@ export const OrderModal: React.FC<OrderModalProps> = (props) => {
             </button>
             <button
               type="submit"
-              disabled={isInsufficientMargin}
+              disabled={isOrderBlocked || isSubmitting}
               className={`flex-1 py-2.5 rounded-xl text-white text-xs font-extrabold shadow-lg transition flex items-center justify-center gap-1.5 ${
-                isInsufficientMargin
+                isOrderBlocked || isSubmitting
                   ? 'bg-slate-800 text-slate-500 cursor-not-allowed opacity-60'
                   : transactionType === 'BUY'
                     ? 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-950 active:scale-95'
@@ -224,11 +233,15 @@ export const OrderModal: React.FC<OrderModalProps> = (props) => {
             >
               <Zap className="w-4 h-4" />
               <span>
-                {isLoadingLot
-                  ? 'Fetching Lot Size...'
-                  : transactionType === 'BUY'
-                    ? t.quickBuy
-                    : t.quickSell}
+                {isSubmitting
+                  ? language === 'ml'
+                    ? 'ഓർഡർ അയക്കുന്നു...'
+                    : 'Placing Order...'
+                  : isLoadingLot
+                    ? 'Fetching Lot Size...'
+                    : transactionType === 'BUY'
+                      ? t.quickBuy
+                      : t.quickSell}
               </span>
             </button>
           </div>

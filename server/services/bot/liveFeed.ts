@@ -5,6 +5,7 @@ import { resilientFetch, resilientFetchJson } from "../../lib/http";
 import { normalizeUpstoxShortTermPosition, findOpenFifoLotForRawPosition } from "../../lib/portfolioNormalize";
 import { getCachedLiveDayOrders, computeOpenFifoPositionsFromOrders } from "../../lib/upstoxHistory";
 import { fetchRealNseQuotesFallback, isQuotesRateLimited, markQuotesRateLimited, syncGlobalQuotesFromMap } from "../marketData";
+import { isNumericOptionInstrumentKey, resolveRealOptionInstrumentKey } from "../../lib/instruments";
 
 export interface BotTickContext {
   token: string;
@@ -13,6 +14,8 @@ export interface BotTickContext {
   nowIst: Date;
   isEodSquareOff: boolean;
 }
+
+const attemptedOptionKeyRepairAt: Record<string, number> = {};
 
 export async function prepareTickContext(): Promise<BotTickContext | null> {
   let activePositions: any[] =
@@ -112,6 +115,21 @@ export async function prepareTickContext(): Promise<BotTickContext | null> {
     botSignals.length = 0;
     return null;
   }
+  if (token && botConfig.mode === "PAPER_TRADING" && paperPositions.length > 0) {
+    for (const pos of paperPositions) {
+      const isOpt = Boolean(pos?.isOption || /\b(CE|PE|CALL|PUT)\b/i.test(String(pos?.symbol || "")));
+      if (isOpt && !isNumericOptionInstrumentKey(pos.instrumentKey)) {
+        const repairId = String(pos.id || pos.symbol);
+        if (!attemptedOptionKeyRepairAt[repairId] || Date.now() - attemptedOptionKeyRepairAt[repairId] > 60000) {
+          attemptedOptionKeyRepairAt[repairId] = Date.now();
+          const realKey = await resolveRealOptionInstrumentKey(pos.symbol, token, pos.instrumentKey).catch(() => null);
+          if (realKey) {
+            pos.instrumentKey = realKey;
+          }
+        }
+      }
+    }
+  }
   let instruments = [
     (botConfig as any).selectedInstrumentKey || "NSE_INDEX|Nifty 50",
     "NSE_INDEX|Nifty 50",
@@ -134,7 +152,11 @@ export async function prepareTickContext(): Promise<BotTickContext | null> {
     "NSE_EQ|INE095A01012", // INDUSINDBK
   ];
   activePositions.forEach((p) => {
-    if (p.instrumentKey && !instruments.includes(p.instrumentKey)) {
+    if (
+      p.instrumentKey &&
+      !instruments.includes(p.instrumentKey) &&
+      (!String(p.instrumentKey).includes("FO|") || isNumericOptionInstrumentKey(p.instrumentKey))
+    ) {
       instruments.push(p.instrumentKey);
     }
   });
@@ -237,15 +259,21 @@ export async function prepareTickContext(): Promise<BotTickContext | null> {
           3000
         );
         if (ltpJson?.status === "success" && ltpJson?.data) {
+          const receivedAtMs = Date.now();
           for (const [k, v] of Object.entries(ltpJson.data)) {
             const item = v as any;
             if (item && Number(item.last_price) > 0) {
-              liveQuotesMap[k] = { ...(liveQuotesMap[k] || {}), ...item };
+              liveQuotesMap[k] = {
+                ...(liveQuotesMap[k] || {}),
+                ...item,
+                _receivedAtMs: receivedAtMs,
+              };
               globalLiveQuotes[k] = liveQuotesMap[k];
               if (item.instrument_token) {
                 liveQuotesMap[item.instrument_token] = {
                   ...(liveQuotesMap[item.instrument_token] || {}),
                   ...item,
+                  _receivedAtMs: receivedAtMs,
                 };
                 globalLiveQuotes[item.instrument_token] =
                   liveQuotesMap[item.instrument_token];

@@ -14,7 +14,7 @@ interface OptionsTabProps {
   optionChainData: OptionChainData | null;
   handleViewChart: (sym: string, key?: string, context?: ChartTradeContext) => void;
   optionChainLoading: boolean;
-  fetchOptionChain: (expiryOverride?: string, symbolOverride?: string) => Promise<void>;
+  fetchOptionChain: (expiryOverride?: string, symbolOverride?: string, silent?: boolean) => Promise<void>;
 }
 
 export const OptionsTab: React.FC<OptionsTabProps> = ({

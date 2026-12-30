@@ -1,6 +1,7 @@
 // Live trajectory radar shown in the UI: current moment state, labels and locked levels.
 
 import type { LiveParameterAuditResult } from './liveParameterAnalysis';
+import type { AdaptiveProfitLockResult } from './adaptiveProfitLock';
 
 export type NextMomentState =
   'ACCELERATING_UP' | 'FAKE_DIP_HOLD' | 'PEAK_EXHAUSTION' | 'REVERSING_EXIT';
@@ -19,6 +20,7 @@ export interface LiveTrajectoryRadarParams {
   hasReachedForecastTarget: boolean;
   posPnL: number;
   liveParameterAudit?: LiveParameterAuditResult;
+  adaptiveProfitLock?: AdaptiveProfitLockResult;
 }
 
 export function buildLiveTrajectoryRadar(p: LiveTrajectoryRadarParams) {
@@ -36,6 +38,7 @@ export function buildLiveTrajectoryRadar(p: LiveTrajectoryRadarParams) {
     hasReachedForecastTarget,
     posPnL,
     liveParameterAudit,
+    adaptiveProfitLock,
   } = p;
 
   const nextMomentState: NextMomentState =
@@ -97,6 +100,10 @@ export function buildLiveTrajectoryRadar(p: LiveTrajectoryRadarParams) {
     underlyingAligned: !isUnderlyingParametersReversing,
     parameterRegime: liveParameterAudit?.regime,
     parameterReasonMl: liveParameterAudit?.reasonMl,
+    profitLockMode: adaptiveProfitLock?.mode,
+    dropProbabilityPct: adaptiveProfitLock?.dropProbabilityPct,
+    profitLockReasonMl: adaptiveProfitLock?.reasonMl,
+    profitLockUpdatedAtMs: adaptiveProfitLock?.analyzedAtMs ?? Date.now(),
     updatedAt: new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' }),
   };
 }
